@@ -114,6 +114,12 @@ public class DrakeController : MonoBehaviour
     [Tooltip("On-screen label showing the current space and facing direction (wired by the scene builder).")]
     public Text spaceLabel;
 
+    [Tooltip("Optional second chip showing only the facing direction (the web version has two chips).")]
+    public Text facingLabel;
+
+    [Tooltip("White ring marking the drake's current landing space (web-version parity).")]
+    public Transform spaceRing;
+
     [Tooltip("Duration of the bump when a direction has no neighbouring space, in seconds.")]
     public float bumpDuration = 0.25f;
 
@@ -378,12 +384,37 @@ public class DrakeController : MonoBehaviour
 
     private void UpdateSpaceLabel()
     {
-        if (spaceLabel == null)
+        if (spaceLabel != null)
+        {
+            if (facingLabel != null)
+            {
+                spaceLabel.text = GetSpaceDisplayName(currentSpaceIndex);
+                facingLabel.text = "Facing " + DirectionDisplayName(Facing);
+            }
+            else
+            {
+                spaceLabel.text = GetSpaceDisplayName(currentSpaceIndex) +
+                    " · Facing " + DirectionDisplayName(Facing);
+            }
+        }
+        UpdateSpaceRing();
+    }
+
+    /// <summary>Keeps the white current-space ring on the space the drake
+    /// is on — or, mid-hop, on the space he is heading to (web parity).</summary>
+    private void UpdateSpaceRing()
+    {
+        if (spaceRing == null || spaces == null || spaces.Length == 0)
         {
             return;
         }
-        spaceLabel.text = GetSpaceDisplayName(currentSpaceIndex) +
-            " · Facing " + DirectionDisplayName(Facing);
+        int idx = targetSpaceIndex >= 0 ? targetSpaceIndex : currentSpaceIndex;
+        if (idx < 0 || idx >= spaces.Length || spaces[idx] == null)
+        {
+            return;
+        }
+        Vector3 p = spaces[idx].position;
+        spaceRing.position = new Vector3(p.x, 0.02f, p.z);
     }
 
     private void StartBump(Direction dir)
@@ -469,6 +500,7 @@ public class DrakeController : MonoBehaviour
         }
         moveStart = transform.position;
         moveTarget = target;
+        UpdateSpaceRing();
         Vector3 flat = moveTarget - moveStart;
         flat.y = 0f;
         moveDistance = flat.magnitude;

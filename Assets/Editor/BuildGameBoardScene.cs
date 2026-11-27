@@ -87,12 +87,16 @@ public static class BuildGameBoardScene
         camGo.tag = "MainCamera";
         var cam = camGo.AddComponent<Camera>();
         cam.clearFlags = CameraClearFlags.SolidColor;
-        cam.backgroundColor = new Color(0.58f, 0.66f, 0.80f);
-        cam.fieldOfView = 40f;
+        cam.backgroundColor = new Color(0.60f, 0.68f, 0.80f);
+        cam.fieldOfView = 38f;
         cam.nearClipPlane = 0.1f;
         cam.farClipPlane = 220f;
-        camGo.transform.position = new Vector3(0f, 6.8f, -11.8f);
-        camGo.transform.LookAt(new Vector3(0f, -0.2f, 0f));
+        // Closer and a touch lower than the first build, so the board
+        // fills the frame the way it does in the web version's board
+        // render (Tyler's phone screenshot, 2026-11-27, showed the board
+        // small with a band of bare clear-colour under the clouds).
+        camGo.transform.position = new Vector3(0f, 6.4f, -10.4f);
+        camGo.transform.LookAt(new Vector3(0f, -0.3f, 0.2f));
         SceneManager.MoveGameObjectToScene(camGo, scene);
 
         // --- The board: one solid slab with a BoxCollider. Top at y = 0. ---
@@ -133,6 +137,16 @@ public static class BuildGameBoardScene
             name = "LandingSpaceMat",
             mainTexture = spaceTex
         };
+        spaceMat.renderQueue = 3000;
+        // Soft drop shadow under each space, like the pucks cast in the
+        // web version's board render — a flat radial-gradient ellipse,
+        // so the spaces still read flat but sit ON the board.
+        var spaceShadowMat = new Material(Shader.Find("Unlit/Transparent"))
+        {
+            name = "LandingSpaceShadowMat",
+            mainTexture = MakeSoftShadowTexture()
+        };
+        spaceShadowMat.renderQueue = 2999;
 
         // Four spaces near the four corners, inset ~15-20% from the
         // edges — the notebook sketch's dot layout. Front pair sits
@@ -177,6 +191,21 @@ public static class BuildGameBoardScene
             disc.transform.localPosition = new Vector3(0f, 0.011f, 0f);
             disc.transform.localScale = new Vector3(0.1f, 1f, 0.1f);
             disc.GetComponent<MeshRenderer>().sharedMaterial = spaceMat;
+
+            // Soft shadow: a slightly larger gradient plane just under
+            // the disc, offset a hair toward the camera-left, matching
+            // the shadow the pucks cast in the web board render.
+            var spaceShadow = GameObject.CreatePrimitive(PrimitiveType.Plane);
+            spaceShadow.name = "LandingSpace_" + (i + 1) + "_Shadow";
+            var spaceShadowCollider = spaceShadow.GetComponent<MeshCollider>();
+            if (spaceShadowCollider != null)
+            {
+                Object.DestroyImmediate(spaceShadowCollider);
+            }
+            spaceShadow.transform.SetParent(group.transform, false);
+            spaceShadow.transform.localPosition = new Vector3(-0.05f, 0.006f, 0.09f);
+            spaceShadow.transform.localScale = new Vector3(0.135f, 1f, 0.135f);
+            spaceShadow.GetComponent<MeshRenderer>().sharedMaterial = spaceShadowMat;
             SceneManager.MoveGameObjectToScene(group, scene);
         }
 
@@ -234,7 +263,7 @@ public static class BuildGameBoardScene
         // Load the 8 sliced direction views (Assets/Sprites/directions/)
         // as real Sprite assets — bottom-centre pivot so the feet plant
         // on the space top, per-texture pixels-per-unit so every view
-        // stands the same height (~0.95 world units) — and give each
+        // stands the same height (~1.15 world units) — and give each
         // direction's frame set its view as its single (idle) frame.
         var drakeSprites = LoadDrakeDirectionSprites();
 
@@ -288,6 +317,29 @@ public static class BuildGameBoardScene
         }
         drakeController.directionFrames = frameSets;
 
+        // --- Current-space ring: a flat white ring on the drake's
+        // space, as in the web version. DrakeController keeps it under
+        // him (and moves it to the target space at hop start). ---
+        var ringMat = new Material(Shader.Find("Unlit/Transparent"))
+        {
+            name = "SpaceRingMat",
+            mainTexture = MakeRingTexture()
+        };
+        ringMat.renderQueue = 3001;
+        var ring = GameObject.CreatePrimitive(PrimitiveType.Plane);
+        ring.name = "SpaceRing";
+        var ringCollider = ring.GetComponent<MeshCollider>();
+        if (ringCollider != null)
+        {
+            Object.DestroyImmediate(ringCollider);
+        }
+        ring.transform.position = new Vector3(drakeStart.x, 0.02f, drakeStart.y);
+        // ~1.5x the disc footprint, with the disc's oval proportions.
+        ring.transform.localScale = new Vector3(0.175f, 1f, 0.122f);
+        ring.GetComponent<MeshRenderer>().sharedMaterial = ringMat;
+        SceneManager.MoveGameObjectToScene(ring, scene);
+        drakeController.spaceRing = ring.transform;
+
         // --- On-screen controls: D-pad + current-space label. ---
         BuildControls(drakeController, scene);
 
@@ -296,11 +348,11 @@ public static class BuildGameBoardScene
         {
             name = "CloudsFarMat",
             mainTexture = farTex,
-            color = new Color(0.94f, 0.97f, 1.0f)
+            color = Color.white
         };
         var farPlane = MakeCloudPlane("CloudsFar", farMat, scene);
-        farPlane.transform.position = new Vector3(0f, 3f, 36f);
-        farPlane.transform.localScale = new Vector3(7.2f, 1f, 4.0f); // 72 x 40 world units
+        farPlane.transform.position = new Vector3(0f, 0f, 38f);
+        farPlane.transform.localScale = new Vector3(11f, 1f, 6f); // 110 x 60 world units
 
         var nearMat = new Material(Shader.Find("Unlit/Transparent"))
         {
@@ -309,8 +361,11 @@ public static class BuildGameBoardScene
             color = new Color(1.0f, 0.99f, 0.97f)
         };
         var nearPlane = MakeCloudPlane("CloudsNear", nearMat, scene);
-        nearPlane.transform.position = new Vector3(0f, -8.5f, 22f);
-        nearPlane.transform.localScale = new Vector3(6.0f, 1f, 1.9f); // 60 x 19 world units
+        // Oversized on purpose: on wide phone aspects the first build's
+        // planes ran out below the board, leaving a flat band of camera
+        // clear colour across the bottom of the screen.
+        nearPlane.transform.position = new Vector3(0f, -10f, 22f);
+        nearPlane.transform.localScale = new Vector3(9f, 1f, 3f); // 90 x 30 world units
 
         // --- Parallax wiring. ---
         var parallaxGo = new GameObject("Parallax");
@@ -362,10 +417,12 @@ public static class BuildGameBoardScene
         const int size = 256;
         var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
         var clear = new Color(0f, 0f, 0f, 0f);
-        var outline = new Color(0.45f, 0.02f, 0.02f, 0.95f);
-        var lip = new Color(0.72f, 0.05f, 0.05f, 0.95f);
-        var main = new Color(1f, 0.08f, 0.08f, 0.95f);
-        var centre = new Color(1f, 0.38f, 0.38f, 0.97f);
+        // Web palette (board.png / CSS vars): --puck #d84a45, --puck-dark
+        // #b23330, with a lighter salmon top face.
+        var outline = new Color(0.55f, 0.10f, 0.09f, 0.95f);
+        var lip = new Color(0.70f, 0.20f, 0.19f, 0.95f);
+        var main = new Color(0.85f, 0.29f, 0.27f, 0.97f);
+        var centre = new Color(0.95f, 0.52f, 0.47f, 0.97f);
         float c = (size - 1) * 0.5f;
         float maxR = size * 0.5f - 1f;
         for (int y = 0; y < size; y++)
@@ -469,40 +526,76 @@ public static class BuildGameBoardScene
         safeRect.offsetMax = Vector2.zero;
         safe.AddComponent<SafeAreaPanel>();
 
-        // Current-space label, top centre. DrakeController rewrites its
-        // text whenever the drake arrives or turns.
-        var labelGo = new GameObject("SpaceLabel", typeof(RectTransform));
-        labelGo.transform.SetParent(safe.transform, false);
-        var labelRect = labelGo.GetComponent<RectTransform>();
-        labelRect.anchorMin = new Vector2(0.5f, 1f);
-        labelRect.anchorMax = new Vector2(0.5f, 1f);
-        labelRect.pivot = new Vector2(0.5f, 1f);
-        labelRect.anchoredPosition = new Vector2(0f, -18f);
-        labelRect.sizeDelta = new Vector2(900f, 60f);
-        var label = labelGo.AddComponent<Text>();
-        label.font = font;
-        label.fontSize = 36;
-        label.alignment = TextAnchor.MiddleCenter;
-        label.color = Color.white;
-        label.text = "Front-left space · Facing south";
-        label.raycastTarget = false;
-        var labelOutline = labelGo.AddComponent<Outline>();
-        labelOutline.effectColor = new Color(0f, 0f, 0f, 0.55f);
-        labelOutline.effectDistance = new Vector2(2f, -2f);
-        drake.spaceLabel = label;
+        // Status chips, top-left (web version): a cream pill with a red
+        // dot + the space name, then a second pill with the facing text.
+        // DrakeController rewrites both whenever the drake arrives/turns.
+        var rounded = MakeRoundedRectSprite();
+        var circle = MakeCircleSprite();
+        var chipBg = new Color(0.957f, 0.945f, 0.910f, 0.92f);
+        var ink = new Color(0.17f, 0.20f, 0.25f);
+        var inkSoft = new Color(0.35f, 0.40f, 0.46f);
+        var puckRed = new Color(0.85f, 0.29f, 0.27f);
 
-        // D-pad: 3x3 grid of chunky touch targets, bottom-right.
+        var spaceChip = MakeChip(safe.transform, rounded,
+            new Vector2(18f, -16f), new Vector2(350f, 58f), chipBg);
+        var dotGo = new GameObject("Dot", typeof(RectTransform));
+        dotGo.transform.SetParent(spaceChip.transform, false);
+        var dotRect = dotGo.GetComponent<RectTransform>();
+        dotRect.anchorMin = new Vector2(0f, 0.5f);
+        dotRect.anchorMax = new Vector2(0f, 0.5f);
+        dotRect.pivot = new Vector2(0f, 0.5f);
+        dotRect.anchoredPosition = new Vector2(18f, 0f);
+        dotRect.sizeDelta = new Vector2(18f, 18f);
+        var dot = dotGo.AddComponent<Image>();
+        dot.sprite = circle;
+        dot.color = puckRed;
+        dot.raycastTarget = false;
+        var spaceText = MakeChipText(spaceChip.transform, font, 30, ink, 48f);
+        spaceText.text = "Front-left space";
+        drake.spaceLabel = spaceText;
+
+        var facingChip = MakeChip(safe.transform, rounded,
+            new Vector2(380f, -16f), new Vector2(280f, 58f), chipBg);
+        var facingText = MakeChipText(facingChip.transform, font, 28, inkSoft, 22f);
+        facingText.text = "Facing south";
+        drake.facingLabel = facingText;
+
+        // Caption above the pad (web version: "MOVE THE DRAKE").
+        var captionGo = new GameObject("DPadCaption", typeof(RectTransform));
+        captionGo.transform.SetParent(safe.transform, false);
+        var captionRect = captionGo.GetComponent<RectTransform>();
+        captionRect.anchorMin = new Vector2(1f, 0f);
+        captionRect.anchorMax = new Vector2(1f, 0f);
+        captionRect.pivot = new Vector2(1f, 0f);
+        captionRect.anchoredPosition = new Vector2(-36f, 388f);
+        captionRect.sizeDelta = new Vector2(336f, 34f);
+        var caption = captionGo.AddComponent<Text>();
+        caption.font = font;
+        caption.fontSize = 24;
+        caption.fontStyle = FontStyle.Bold;
+        caption.alignment = TextAnchor.MiddleCenter;
+        caption.color = new Color(0.30f, 0.36f, 0.44f);
+        caption.text = "MOVE THE DRAKE";
+        caption.raycastTarget = false;
+        var captionOutline = captionGo.AddComponent<Outline>();
+        captionOutline.effectColor = new Color(1f, 1f, 1f, 0.55f);
+        captionOutline.effectDistance = new Vector2(1.5f, -1.5f);
+
+        // D-pad: 3x3 grid of chunky cream buttons (web version),
+        // bottom-right but pulled in from the corner — the first build's
+        // small dark pad sat in the extreme corner, where phone edge
+        // touch rejection and thumb drift made presses unreliable.
         var padGo = new GameObject("DPad", typeof(RectTransform));
         padGo.transform.SetParent(safe.transform, false);
         var padRect = padGo.GetComponent<RectTransform>();
         padRect.anchorMin = new Vector2(1f, 0f);
         padRect.anchorMax = new Vector2(1f, 0f);
         padRect.pivot = new Vector2(1f, 0f);
-        padRect.anchoredPosition = new Vector2(-20f, 20f);
-        padRect.sizeDelta = new Vector2(284f, 284f);
+        padRect.anchoredPosition = new Vector2(-36f, 36f);
+        padRect.sizeDelta = new Vector2(336f, 336f);
         var grid = padGo.AddComponent<GridLayoutGroup>();
-        grid.cellSize = new Vector2(88f, 88f);
-        grid.spacing = new Vector2(10f, 10f);
+        grid.cellSize = new Vector2(104f, 104f);
+        grid.spacing = new Vector2(8f, 8f);
         grid.startCorner = GridLayoutGroup.Corner.UpperLeft;
         grid.startAxis = GridLayoutGroup.Axis.Horizontal;
         grid.childAlignment = TextAnchor.MiddleCenter;
@@ -522,17 +615,24 @@ public static class BuildGameBoardScene
             new { Dir = DrakeController.Direction.S, Glyph = "↓", Center = false },
             new { Dir = DrakeController.Direction.SE, Glyph = "↘", Center = false }
         };
+        var pollerEntries = new List<DPadTouchPoller.Entry>();
         foreach (var spec in buttons)
         {
             string btnName = "DPadButton_" + (spec.Center ? "Center" : spec.Dir.ToString());
             var btnGo = new GameObject(btnName, typeof(RectTransform));
             btnGo.transform.SetParent(padGo.transform, false);
             var img = btnGo.AddComponent<Image>();
+            img.sprite = spec.Center ? circle : rounded;
+            img.type = spec.Center ? Image.Type.Simple : Image.Type.Sliced;
             img.color = spec.Center
-                ? new Color(1f, 0.38f, 0.38f, 0.75f)
-                : new Color(0.08f, 0.10f, 0.14f, 0.55f);
+                ? new Color(0.957f, 0.945f, 0.910f, 1f)
+                : new Color(0.992f, 0.988f, 0.973f, 1f);
             var btn = btnGo.AddComponent<Button>();
             btn.targetGraphic = img;
+            // DPadButton drives the pressed colours itself (web parity:
+            // red background, white glyph while pressed).
+            btn.transition = Selectable.Transition.None;
+            btn.navigation = new Navigation { mode = Navigation.Mode.None };
 
             var textGo = new GameObject("Label", typeof(RectTransform));
             textGo.transform.SetParent(btnGo.transform, false);
@@ -543,9 +643,10 @@ public static class BuildGameBoardScene
             textRect.offsetMax = Vector2.zero;
             var txt = textGo.AddComponent<Text>();
             txt.font = font;
-            txt.fontSize = spec.Center ? 30 : 42;
+            txt.fontSize = spec.Center ? 36 : 46;
+            txt.fontStyle = FontStyle.Bold;
             txt.alignment = TextAnchor.MiddleCenter;
-            txt.color = Color.white;
+            txt.color = spec.Center ? puckRed : new Color(0.22f, 0.26f, 0.31f);
             txt.text = spec.Glyph;
             txt.raycastTarget = false;
 
@@ -553,7 +654,60 @@ public static class BuildGameBoardScene
             pad.drake = drake;
             pad.direction = spec.Dir;
             pad.hopInPlace = spec.Center;
+
+            pollerEntries.Add(new DPadTouchPoller.Entry
+            {
+                rect = btnGo.GetComponent<RectTransform>(),
+                button = pad
+            });
         }
+
+        // Raw-touch fallback for the pad (see DPadTouchPoller): works
+        // even if the EventSystem chain misbehaves on a device.
+        var pollerGo = new GameObject("DPadTouchPoller");
+        pollerGo.transform.SetParent(canvasGo.transform, false);
+        var poller = pollerGo.AddComponent<DPadTouchPoller>();
+        poller.entries = pollerEntries.ToArray();
+    }
+
+    /// <summary>A cream pill (status chip) anchored to the top-left.</summary>
+    private static GameObject MakeChip(Transform parent, Sprite sprite,
+        Vector2 anchoredPos, Vector2 size, Color bg)
+    {
+        var go = new GameObject("Chip", typeof(RectTransform));
+        go.transform.SetParent(parent, false);
+        var rect = go.GetComponent<RectTransform>();
+        rect.anchorMin = new Vector2(0f, 1f);
+        rect.anchorMax = new Vector2(0f, 1f);
+        rect.pivot = new Vector2(0f, 1f);
+        rect.anchoredPosition = anchoredPos;
+        rect.sizeDelta = size;
+        var img = go.AddComponent<Image>();
+        img.sprite = sprite;
+        img.type = Image.Type.Sliced;
+        img.color = bg;
+        return go;
+    }
+
+    /// <summary>Left-aligned text filling a chip, inset by leftPad.</summary>
+    private static Text MakeChipText(Transform parent, Font font, int fontSize,
+        Color color, float leftPad)
+    {
+        var go = new GameObject("Text", typeof(RectTransform));
+        go.transform.SetParent(parent, false);
+        var rect = go.GetComponent<RectTransform>();
+        rect.anchorMin = Vector2.zero;
+        rect.anchorMax = Vector2.one;
+        rect.offsetMin = new Vector2(leftPad, 0f);
+        rect.offsetMax = new Vector2(-10f, 0f);
+        var txt = go.AddComponent<Text>();
+        txt.font = font;
+        txt.fontSize = fontSize;
+        txt.fontStyle = FontStyle.Bold;
+        txt.alignment = TextAnchor.MiddleLeft;
+        txt.color = color;
+        txt.raycastTarget = false;
+        return txt;
     }
 
     /// <summary>Transparent Standard material in an arbitrary colour.</summary>
@@ -572,6 +726,173 @@ public static class BuildGameBoardScene
         return mat;
     }
 
+    /// <summary>Saves a procedurally drawn texture as a PNG asset and reloads it.</summary>
+    private static Texture2D SavePngAsset(Texture2D tex, string path)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path));
+        File.WriteAllBytes(path, tex.EncodeToPNG());
+        Object.DestroyImmediate(tex);
+        AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+        var importer = AssetImporter.GetAtPath(path) as TextureImporter;
+        if (importer != null)
+        {
+            importer.textureType = TextureImporterType.Default;
+            importer.alphaIsTransparency = true;
+            importer.wrapMode = TextureWrapMode.Clamp;
+            importer.filterMode = FilterMode.Bilinear;
+            importer.textureCompression = TextureImporterCompression.Uncompressed;
+            importer.SaveAndReimport();
+        }
+        return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+    }
+
+    /// <summary>Soft radial shadow gradient (black, alpha fading out).</summary>
+    private static Texture2D MakeSoftShadowTexture()
+    {
+        const int size = 128;
+        var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+        float c = (size - 1) * 0.5f;
+        for (int y = 0; y < size; y++)
+        {
+            for (int x = 0; x < size; x++)
+            {
+                float dx = (x - c) / c;
+                float dy = (y - c) / c;
+                float d = Mathf.Sqrt(dx * dx + dy * dy);
+                float a = Mathf.Clamp01(1f - d);
+                a = a * a * 0.34f;
+                tex.SetPixel(x, y, new Color(0.05f, 0.07f, 0.10f, a));
+            }
+        }
+        tex.Apply();
+        return SavePngAsset(tex, "Assets/Textures/soft_shadow.png");
+    }
+
+    /// <summary>
+    /// The web version's current-space ring: a soft white ring with a
+    /// faint red outer glow and a whisper of white wash inside.
+    /// </summary>
+    private static Texture2D MakeRingTexture()
+    {
+        const int size = 256;
+        var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+        float c = (size - 1) * 0.5f;
+        float maxR = size * 0.5f - 1f;
+        for (int y = 0; y < size; y++)
+        {
+            for (int x = 0; x < size; x++)
+            {
+                float dx = x - c;
+                float dy = y - c;
+                float d = Mathf.Sqrt(dx * dx + dy * dy) / maxR;
+                Color col;
+                if (d > 1f)
+                {
+                    col = new Color(0f, 0f, 0f, 0f);
+                }
+                else if (d > 0.93f)
+                {
+                    // Outer glow: puck red fading out.
+                    float a = (1f - d) / 0.07f * 0.40f;
+                    col = new Color(0.85f, 0.29f, 0.27f, a);
+                }
+                else if (d > 0.80f)
+                {
+                    // The white ring band, soft on both edges.
+                    float t = (d - 0.80f) / 0.13f;
+                    float a = Mathf.Sin(t * Mathf.PI) * 0.35f + 0.55f;
+                    col = new Color(1f, 1f, 1f, a);
+                }
+                else
+                {
+                    col = new Color(1f, 1f, 1f, 0.08f);
+                }
+                tex.SetPixel(x, y, col);
+            }
+        }
+        tex.Apply();
+        return SavePngAsset(tex, "Assets/Textures/space_ring.png");
+    }
+
+    /// <summary>
+    /// A white rounded-rectangle sprite asset (9-sliced) for the web
+    /// version's cream UI chips and D-pad buttons. Tint via Image.color.
+    /// </summary>
+    private static Sprite MakeRoundedRectSprite()
+    {
+        const string path = "Assets/Textures/ui_rounded.png";
+        const int size = 96;
+        const float radius = 30f;
+        var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+        for (int y = 0; y < size; y++)
+        {
+            for (int x = 0; x < size; x++)
+            {
+                float cx = Mathf.Clamp(x, radius, size - 1 - radius);
+                float cy = Mathf.Clamp(y, radius, size - 1 - radius);
+                float dx = x - cx;
+                float dy = y - cy;
+                float d = Mathf.Sqrt(dx * dx + dy * dy);
+                float a = Mathf.Clamp01(radius - d + 0.5f);
+                tex.SetPixel(x, y, new Color(1f, 1f, 1f, a));
+            }
+        }
+        tex.Apply();
+        Directory.CreateDirectory("Assets/Textures");
+        File.WriteAllBytes(path, tex.EncodeToPNG());
+        Object.DestroyImmediate(tex);
+        AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+        var importer = AssetImporter.GetAtPath(path) as TextureImporter;
+        if (importer != null)
+        {
+            importer.textureType = TextureImporterType.Sprite;
+            importer.spriteImportMode = SpriteImportMode.Single;
+            importer.spriteBorder = new Vector4(32f, 32f, 32f, 32f);
+            importer.alphaIsTransparency = true;
+            importer.filterMode = FilterMode.Bilinear;
+            importer.textureCompression = TextureImporterCompression.Uncompressed;
+            importer.SaveAndReimport();
+        }
+        return AssetDatabase.LoadAssetAtPath<Sprite>(path);
+    }
+
+    /// <summary>A white filled-circle sprite asset (soft edge), for the
+    /// D-pad centre button and the status chip's red dot. Tint via Image.color.</summary>
+    private static Sprite MakeCircleSprite()
+    {
+        const string path = "Assets/Textures/ui_circle.png";
+        const int size = 96;
+        var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+        float c = (size - 1) * 0.5f;
+        for (int y = 0; y < size; y++)
+        {
+            for (int x = 0; x < size; x++)
+            {
+                float dx = x - c;
+                float dy = y - c;
+                float d = Mathf.Sqrt(dx * dx + dy * dy);
+                float a = Mathf.Clamp01(c - d + 1f);
+                tex.SetPixel(x, y, new Color(1f, 1f, 1f, a));
+            }
+        }
+        tex.Apply();
+        Directory.CreateDirectory("Assets/Textures");
+        File.WriteAllBytes(path, tex.EncodeToPNG());
+        Object.DestroyImmediate(tex);
+        AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+        var importer = AssetImporter.GetAtPath(path) as TextureImporter;
+        if (importer != null)
+        {
+            importer.textureType = TextureImporterType.Sprite;
+            importer.spriteImportMode = SpriteImportMode.Single;
+            importer.alphaIsTransparency = true;
+            importer.filterMode = FilterMode.Bilinear;
+            importer.textureCompression = TextureImporterCompression.Uncompressed;
+            importer.SaveAndReimport();
+        }
+        return AssetDatabase.LoadAssetAtPath<Sprite>(path);
+    }
+
     /// <summary>
     /// Loads the 8 sliced drake direction views from
     /// Assets/Sprites/directions/ as Sprite assets, indexed by
@@ -579,7 +900,7 @@ public static class BuildGameBoardScene
     /// W, NW). Each texture's importer is set to Sprite (Single) with a
     /// bottom-centre pivot (feet planted) and Point filtering (crisp
     /// pixel art); pixels-per-unit is set per texture so every view
-    /// stands ~0.95 world units tall despite the views' differing pixel
+    /// stands ~1.15 world units tall despite the views' differing pixel
     /// sizes. Missing files log a warning and leave a null slot.
     /// </summary>
     private static Sprite[] LoadDrakeDirectionSprites()
@@ -610,7 +931,7 @@ public static class BuildGameBoardScene
                 Debug.LogWarning("BuildGameBoardScene: drake texture failed to load: " + path);
                 continue;
             }
-            float ppu = tex.height / 0.95f;
+            float ppu = tex.height / 1.15f;
             if (Mathf.Abs(importer.spritePixelsPerUnit - ppu) > 0.01f)
             {
                 importer.spritePixelsPerUnit = ppu;
