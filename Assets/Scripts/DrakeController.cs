@@ -491,7 +491,7 @@ public class DrakeController : MonoBehaviour
         }
         if (spriteObject != null)
         {
-            spriteBaseLocalPos = spriteObject.localPosition;
+            spriteBaseLocalPos = spriteObject.transform.localPosition;
             spriteBaseLocalScale = spriteObject.transform.localScale;
             spriteRenderer = spriteObject.GetComponent<SpriteRenderer>();
         }
