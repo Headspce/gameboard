@@ -136,6 +136,12 @@ public class DrakeController : MonoBehaviour
     /// <summary>Raised whenever the drake's facing direction changes.</summary>
     public System.Action<Direction> DirectionChanged;
 
+    /// <summary>Fired when a flight to a space begins (space index).</summary>
+    public System.Action<int> MoveStarted;
+
+    /// <summary>Fired when a flight lands (the new current space index).</summary>
+    public System.Action<int> MoveLanded;
+
     public Direction Facing { get; private set; }
     public bool IsMoving { get; private set; }
 
@@ -212,6 +218,50 @@ public class DrakeController : MonoBehaviour
         }
         int octant = Mathf.RoundToInt(angle / 45f) % 8;
         return (Direction)octant;
+    }
+
+    /// <summary>The index of the space whose transform is t, or -1.</summary>
+    public int IndexOfSpace(Transform t)
+    {
+        if (spaces == null || t == null)
+        {
+            return -1;
+        }
+        for (int i = 0; i < spaces.Length; i++)
+        {
+            if (spaces[i] == t)
+            {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /// <summary>The index of the space nearest to a board-plane point,
+    /// or -1 when none is within maxDist world units.</summary>
+    public int NearestSpaceIndex(Vector3 boardPoint, float maxDist)
+    {
+        if (spaces == null)
+        {
+            return -1;
+        }
+        int best = -1;
+        float bestSqr = maxDist * maxDist;
+        for (int i = 0; i < spaces.Length; i++)
+        {
+            if (spaces[i] == null)
+            {
+                continue;
+            }
+            Vector3 d = spaces[i].position - boardPoint;
+            d.y = 0f;
+            if (d.sqrMagnitude < bestSqr)
+            {
+                bestSqr = d.sqrMagnitude;
+                best = i;
+            }
+        }
+        return best;
     }
 
     /// <summary>Hop to the landing space with the given index into spaces.</summary>
@@ -443,15 +493,40 @@ public class DrakeController : MonoBehaviour
     /// </summary>
     private void HandleTapInput()
     {
-        if (!Input.GetMouseButtonDown(0) || Camera.main == null || spaces == null)
+        if (Camera.main == null || spaces == null)
+        {
+            return;
+        }
+        // Unified tap detection: a real touch (TouchPhase.Began) is
+        // the phone's channel — poll it directly instead of relying on
+        // mouse emulation, which a project setting can switch off.
+        // The emulated/real mouse covers the editor and is only used
+        // when no touch began this frame, so a tap never fires twice.
+        Vector2 tapPos;
+        int fingerId = -1;
+        if (Input.touchCount > 0)
+        {
+            Touch t = Input.GetTouch(0);
+            if (t.phase != TouchPhase.Began)
+            {
+                return;
+            }
+            tapPos = t.position;
+            fingerId = t.fingerId;
+        }
+        else if (Input.GetMouseButtonDown(0))
+        {
+            tapPos = Input.mousePosition;
+        }
+        else
         {
             return;
         }
         if (EventSystem.current != null)
         {
-            if (Input.touchCount > 0)
+            if (fingerId >= 0)
             {
-                if (EventSystem.current.IsPointerOverGameObject(Input.GetTouch(0).fingerId))
+                if (EventSystem.current.IsPointerOverGameObject(fingerId))
                 {
                     return;
                 }
@@ -461,7 +536,7 @@ public class DrakeController : MonoBehaviour
                 return;
             }
         }
-        Ray ray = Camera.main.ScreenPointToRay(Input.mousePosition);
+        Ray ray = Camera.main.ScreenPointToRay(tapPos);
         RaycastHit hit;
         if (Physics.Raycast(ray, out hit, 300f))
         {
@@ -489,22 +564,7 @@ public class DrakeController : MonoBehaviour
             if (dist > 0f)
             {
                 Vector3 p = ray.origin + ray.direction * dist;
-                int best = -1;
-                float bestSqr = 2.1f * 2.1f;
-                for (int i = 0; i < spaces.Length; i++)
-                {
-                    if (spaces[i] == null)
-                    {
-                        continue;
-                    }
-                    Vector3 d = spaces[i].position - p;
-                    d.y = 0f;
-                    if (d.sqrMagnitude < bestSqr)
-                    {
-                        bestSqr = d.sqrMagnitude;
-                        best = i;
-                    }
-                }
+                int best = NearestSpaceIndex(p, 2.1f);
                 if (best >= 0)
                 {
                     TapSpace(best);
@@ -563,6 +623,10 @@ public class DrakeController : MonoBehaviour
         }
         SetFacing(DirectionFromVector(flat));
         IsMoving = true;
+        if (MoveStarted != null)
+        {
+            MoveStarted(targetSpaceIndex);
+        }
     }
 
     private void Start()
@@ -708,6 +772,10 @@ public class DrakeController : MonoBehaviour
                     currentSpaceIndex = targetSpaceIndex;
                     targetSpaceIndex = -1;
                     UpdateSpaceLabel();
+                    if (MoveLanded != null)
+                    {
+                        MoveLanded(currentSpaceIndex);
+                    }
                 }
                 ShowIdleFrame();
             }

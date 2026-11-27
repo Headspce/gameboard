@@ -590,6 +590,46 @@ public static class BuildGameBoardScene
         hintText.alignment = TextAnchor.MiddleCenter;
         hintText.text = "Tap a space \u2014 the drake will fly there";
         hintChip.GetComponent<Image>().raycastTarget = false;
+
+        // TEMPORARY tap diagnostics (2026-11-27): a log panel under the
+        // chips + a TapDiagnostics component that ripples every raw tap
+        // and logs what it hit. Tyler's phone taps produce no movement;
+        // this panel is how we find out which layer eats them. Remove
+        // once tap-to-move is confirmed working on his phone.
+        var logPanel = new GameObject("TapLogPanel", typeof(RectTransform));
+        logPanel.transform.SetParent(safe.transform, false);
+        var logRect = logPanel.GetComponent<RectTransform>();
+        logRect.anchorMin = new Vector2(0f, 1f);
+        logRect.anchorMax = new Vector2(0f, 1f);
+        logRect.pivot = new Vector2(0f, 1f);
+        logRect.anchoredPosition = new Vector2(18f, -92f);
+        logRect.sizeDelta = new Vector2(760f, 200f);
+        var logBg = logPanel.AddComponent<Image>();
+        logBg.color = new Color(0f, 0f, 0f, 0.45f);
+        logBg.raycastTarget = false;
+        var logTextGo = new GameObject("TapLogText", typeof(RectTransform));
+        logTextGo.transform.SetParent(logPanel.transform, false);
+        var logTextRect = logTextGo.GetComponent<RectTransform>();
+        logTextRect.anchorMin = Vector2.zero;
+        logTextRect.anchorMax = Vector2.one;
+        logTextRect.offsetMin = new Vector2(12f, 8f);
+        logTextRect.offsetMax = new Vector2(-12f, -8f);
+        var logText = logTextGo.AddComponent<Text>();
+        logText.font = font;
+        logText.fontSize = 22;
+        logText.color = Color.white;
+        logText.alignment = TextAnchor.UpperLeft;
+        logText.lineSpacing = 1.15f;
+        logText.supportRichText = false;
+        logText.raycastTarget = false;
+        logText.text = "tap log starting...";
+
+        var diagGo = new GameObject("TapDiagnostics");
+        SceneManager.MoveGameObjectToScene(diagGo, scene);
+        var diag = diagGo.AddComponent<TapDiagnostics>();
+        diag.drake = drake;
+        diag.logText = logText;
+        diag.rippleLayer = canvasGo.GetComponent<RectTransform>();
     }
 
     /// <summary>A cream pill (status chip) anchored to the top-left.</summary>
