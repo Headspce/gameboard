@@ -67,6 +67,10 @@ jobs:
           # Editor version is auto-detected from ProjectSettings/ProjectVersion.txt
           build-targets: Android
           cache-installation: true
+          # Use the Hub pre-installed above: the action's own hub install
+          # (auto-update) now lands a Hub its unity-cli cannot detect
+          # ("Unity Hub is not installed" — seen 2026-11-27, run 46056832015).
+          auto-update-hub: false
 
       - name: Activate Unity license (Personal)
         uses: buildalon/activate-unity-license@v2
