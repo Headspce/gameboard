@@ -9,15 +9,18 @@ using UnityEngine.UI;
 /// directions (N, NE, E, SE, S, SW, W, NW) derived from the one reference
 /// image Tyler provided.
 ///
-/// Controls match the web version Tyler approved: an on-screen D-pad
-/// (see DPadButton) calls MoveInDirection — the drake turns to face the
-/// pressed direction, then hops (~0.45 s arc) to the neighbouring space
-/// on the 2x2 grid the spaces form, or bumps in place when there is no
-/// space that way; tapping a landing space hops straight to it (tapping
-/// his own space, or the D-pad centre button, hops in place). A UI label
-/// names his current space and facing direction.
+/// Controls (Tyler's call, 2026-11-27): tap-to-move only — the
+/// on-screen D-pad was removed after its buttons would not fire on his
+/// phone. Tapping any landing space flies the drake straight to it
+/// from anywhere on the board (no adjacency rule; the flight's length
+/// and arc scale with distance), and tapping his own space hops in
+/// place. MoveInDirection still exists for keyboard control in the
+/// editor: the drake turns to face the pressed direction, then hops to
+/// the neighbouring space on the 2x2 grid, or bumps in place when
+/// there is no space that way. UI chips name his current space and
+/// facing direction.
 ///
-/// Board axes: -z is "north" (the back of the board), +z is "south"
+/// Board axes: +z is "north" (the back of the board, up-screen), -z is "south"
 /// (the front), +x is east, -x is west.
 ///
 /// Animation is Animator-free: each direction has a set of sprite frames
@@ -140,6 +143,8 @@ public class DrakeController : MonoBehaviour
     private Vector3 moveTarget;
     private float moveDistance;
     private float moveElapsed;
+    private float moveDuration;
+    private float moveHeight;
     private int targetSpaceIndex = -1;
 
     // Bump (pressed a direction with no neighbouring space) and
@@ -458,29 +463,68 @@ public class DrakeController : MonoBehaviour
         }
         Ray ray = Camera.main.ScreenPointToRay(Input.mousePosition);
         RaycastHit hit;
-        if (!Physics.Raycast(ray, out hit, 300f))
+        if (Physics.Raycast(ray, out hit, 300f))
         {
-            return;
-        }
-        Transform t = hit.transform;
-        while (t != null)
-        {
-            for (int i = 0; i < spaces.Length; i++)
+            Transform t = hit.transform;
+            while (t != null)
             {
-                if (spaces[i] == t)
+                for (int i = 0; i < spaces.Length; i++)
                 {
-                    if (i == currentSpaceIndex && !IsMoving)
+                    if (spaces[i] == t)
                     {
-                        HopInPlace();
+                        TapSpace(i);
+                        return;
                     }
-                    else
+                }
+                t = t.parent;
+            }
+        }
+        // Fallback: project the tap onto the board plane and take the
+        // nearest space within a generous radius. A phone tap should
+        // still register when the ray slips past a collider edge or
+        // lands on the board just beside a puck.
+        if (Mathf.Abs(ray.direction.y) > 0.0001f)
+        {
+            float dist = -ray.origin.y / ray.direction.y;
+            if (dist > 0f)
+            {
+                Vector3 p = ray.origin + ray.direction * dist;
+                int best = -1;
+                float bestSqr = 2.1f * 2.1f;
+                for (int i = 0; i < spaces.Length; i++)
+                {
+                    if (spaces[i] == null)
                     {
-                        MoveToSpace(i);
+                        continue;
                     }
-                    return;
+                    Vector3 d = spaces[i].position - p;
+                    d.y = 0f;
+                    if (d.sqrMagnitude < bestSqr)
+                    {
+                        bestSqr = d.sqrMagnitude;
+                        best = i;
+                    }
+                }
+                if (best >= 0)
+                {
+                    TapSpace(best);
                 }
             }
-            t = t.parent;
+        }
+    }
+
+    /// <summary>What a tap on a space means: fly there from anywhere on
+    /// the board (no adjacency rule) — or hop in place when it is the
+    /// space he is already standing on.</summary>
+    private void TapSpace(int i)
+    {
+        if (i == currentSpaceIndex && !IsMoving)
+        {
+            HopInPlace();
+        }
+        else
+        {
+            MoveToSpace(i);
         }
     }
 
@@ -506,6 +550,11 @@ public class DrakeController : MonoBehaviour
         flat.y = 0f;
         moveDistance = flat.magnitude;
         moveElapsed = 0f;
+        // Flight scales with distance: a short hop stays quick and low,
+        // while the long diagonal across the board gets a proper little
+        // flight — longer airtime, higher arc.
+        moveDuration = Mathf.Clamp(0.40f + 0.065f * moveDistance, 0.45f, 0.95f);
+        moveHeight = Mathf.Clamp(0.35f + 0.10f * moveDistance, 0.5f, 1.15f);
         if (moveDistance < 0.001f)
         {
             transform.position = moveTarget;
@@ -638,12 +687,12 @@ public class DrakeController : MonoBehaviour
                 SetFacing(DirectionFromVector(flat));
             }
 
-            // Duration-based progress: every hop takes hopDuration
-            // seconds (web-version parity), whatever the distance.
+            // Duration-based progress over this move's own flight time
+            // and arc height (set in BeginMove from the distance).
             moveElapsed += Time.deltaTime;
-            float t = Mathf.Clamp01(moveElapsed / Mathf.Max(0.01f, hopDuration));
+            float t = Mathf.Clamp01(moveElapsed / Mathf.Max(0.01f, moveDuration));
             Vector3 pos = Vector3.Lerp(moveStart, moveTarget, t);
-            pos.y = moveTarget.y + Mathf.Sin(t * Mathf.PI) * hopHeight;
+            pos.y = moveTarget.y + Mathf.Sin(t * Mathf.PI) * moveHeight;
 
             bobPhase += Time.deltaTime * bobFrequency * Mathf.PI * 2f;
             bobOffset = Mathf.Abs(Mathf.Sin(bobPhase)) * bobAmount;

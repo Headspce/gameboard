@@ -36,11 +36,12 @@ using UnityEngine.UI;
 /// (grey body, green head, yellow bill, white neck ring) is still built
 /// but left INACTIVE as a fallback.
 ///
-/// Controls (web-version parity): a screen-space Canvas with a current-
-/// space label and a chunky 3x3 on-screen D-pad (DPadButton components
-/// wired to DrakeController.MoveInDirection / HopInPlace), inside a
-/// SafeAreaPanel root. Tapping a landing space also hops there — that
-/// input is handled in DrakeController itself.
+/// Controls: a screen-space Canvas with the current-space / facing
+/// chips and a "tap a space" hint, inside a SafeAreaPanel root. There
+/// is NO on-screen D-pad (removed 2026-11-27 after two builds whose
+/// buttons would not fire on Tyler's phone): tapping a landing space
+/// flies the drake straight to it — that input is handled in
+/// DrakeController itself.
 ///
 /// Invoked from CI via: -executeMethod BuildGameBoardScene.Build
 /// (GameBoardScreenshot.Capture calls this too, so the screenshot always
@@ -170,12 +171,15 @@ public static class BuildGameBoardScene
             // Oval plan: 1.15 x 0.80 overall, applied once on the group.
             group.transform.localScale = new Vector3(1.15f, 1f, 0.80f);
 
-            // One flat collider for the whole space, on the group (the
-            // footprint is the unit square in local space, scaled oval
-            // by the group) — this is what tap raycasts hit.
+            // One collider for the whole space, on the group — this is
+            // what tap raycasts hit. Deliberately much bigger than the
+            // visible puck (1.6 x 1.6 local, half a unit tall): generous
+            // tap targets are the whole control scheme now that the
+            // D-pad is gone, and the spaces sit far enough apart that
+            // the fat targets never overlap.
             var groupCollider = group.AddComponent<BoxCollider>();
-            groupCollider.center = new Vector3(0f, 0.03f, 0f);
-            groupCollider.size = new Vector3(1f, 0.06f, 1f);
+            groupCollider.center = new Vector3(0f, 0.12f, 0f);
+            groupCollider.size = new Vector3(1.6f, 0.5f, 1.6f);
 
             // The flat sticker disc itself. A Plane primitive lies in
             // the XZ plane facing +Y and spans 10x10, so a local scale
@@ -491,14 +495,10 @@ public static class BuildGameBoardScene
     }
 
     /// <summary>
-    /// Builds the on-screen controls (web-version parity): an
-    /// EventSystem, a screen-space Canvas scaled for phones, a safe-area
-    /// root holding a current-space label at the top and a chunky 3x3
-    /// D-pad at the bottom-right. Each D-pad button carries a DPadButton
-    /// component whose serialized fields point at the drake — the
-    /// component registers the actual click listener at runtime, since
-    /// editor-added listeners would not survive the scene save. The
-    /// centre button hops in place.
+    /// Builds the on-screen controls: an EventSystem, a screen-space
+    /// Canvas scaled for phones, a safe-area root holding the
+    /// current-space and facing chips at the top-left and a hint chip
+    /// at the bottom-centre. No D-pad (see the class summary).
     /// </summary>
     private static void BuildControls(DrakeController drake, Scene scene)
     {
@@ -508,7 +508,8 @@ public static class BuildGameBoardScene
             font = Resources.GetBuiltinResource<Font>("Arial.ttf");
         }
 
-        // EventSystem so the buttons receive touches and clicks.
+        // EventSystem: DrakeController's tap handler asks it whether a
+        // press landed on UI before raycasting into the scene.
         var eventSystem = new GameObject("EventSystem");
         eventSystem.AddComponent<EventSystem>();
         eventSystem.AddComponent<StandaloneInputModule>();
@@ -563,121 +564,32 @@ public static class BuildGameBoardScene
         var spaceText = MakeChipText(spaceChip.transform, font, 30, ink, 48f);
         spaceText.text = "Front-left space";
         drake.spaceLabel = spaceText;
+        // Chips never eat taps: a press over a chip still counts as a
+        // board tap (DrakeController checks IsPointerOverGameObject).
+        spaceChip.GetComponent<Image>().raycastTarget = false;
 
         var facingChip = MakeChip(safe.transform, rounded,
             new Vector2(380f, -16f), new Vector2(280f, 58f), chipBg);
         var facingText = MakeChipText(facingChip.transform, font, 28, inkSoft, 22f);
         facingText.text = "Facing south";
         drake.facingLabel = facingText;
+        facingChip.GetComponent<Image>().raycastTarget = false;
 
-        // Caption above the pad (web version: "MOVE THE DRAKE").
-        var captionGo = new GameObject("DPadCaption", typeof(RectTransform));
-        captionGo.transform.SetParent(safe.transform, false);
-        var captionRect = captionGo.GetComponent<RectTransform>();
-        captionRect.anchorMin = new Vector2(1f, 0f);
-        captionRect.anchorMax = new Vector2(1f, 0f);
-        captionRect.pivot = new Vector2(1f, 0f);
-        captionRect.anchoredPosition = new Vector2(-36f, 388f);
-        captionRect.sizeDelta = new Vector2(336f, 34f);
-        var caption = captionGo.AddComponent<Text>();
-        caption.font = font;
-        caption.fontSize = 24;
-        caption.fontStyle = FontStyle.Bold;
-        caption.alignment = TextAnchor.MiddleCenter;
-        caption.color = new Color(0.30f, 0.36f, 0.44f);
-        caption.text = "MOVE THE DRAKE";
-        caption.raycastTarget = false;
-        var captionOutline = captionGo.AddComponent<Outline>();
-        captionOutline.effectColor = new Color(1f, 1f, 1f, 0.55f);
-        captionOutline.effectDistance = new Vector2(1.5f, -1.5f);
-
-        // D-pad: 3x3 grid of chunky cream buttons (web version),
-        // bottom-right but pulled in from the corner — the first build's
-        // small dark pad sat in the extreme corner, where phone edge
-        // touch rejection and thumb drift made presses unreliable.
-        var padGo = new GameObject("DPad", typeof(RectTransform));
-        padGo.transform.SetParent(safe.transform, false);
-        var padRect = padGo.GetComponent<RectTransform>();
-        padRect.anchorMin = new Vector2(1f, 0f);
-        padRect.anchorMax = new Vector2(1f, 0f);
-        padRect.pivot = new Vector2(1f, 0f);
-        padRect.anchoredPosition = new Vector2(-36f, 36f);
-        padRect.sizeDelta = new Vector2(336f, 336f);
-        var grid = padGo.AddComponent<GridLayoutGroup>();
-        grid.cellSize = new Vector2(104f, 104f);
-        grid.spacing = new Vector2(8f, 8f);
-        grid.startCorner = GridLayoutGroup.Corner.UpperLeft;
-        grid.startAxis = GridLayoutGroup.Axis.Horizontal;
-        grid.childAlignment = TextAnchor.MiddleCenter;
-        grid.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
-        grid.constraintCount = 3;
-
-        // Grid order: NW N NE / W centre E / SW S SE.
-        var buttons = new[]
-        {
-            new { Dir = DrakeController.Direction.NW, Glyph = "↖", Center = false },
-            new { Dir = DrakeController.Direction.N, Glyph = "↑", Center = false },
-            new { Dir = DrakeController.Direction.NE, Glyph = "↗", Center = false },
-            new { Dir = DrakeController.Direction.W, Glyph = "←", Center = false },
-            new { Dir = DrakeController.Direction.S, Glyph = "●", Center = true },
-            new { Dir = DrakeController.Direction.E, Glyph = "→", Center = false },
-            new { Dir = DrakeController.Direction.SW, Glyph = "↙", Center = false },
-            new { Dir = DrakeController.Direction.S, Glyph = "↓", Center = false },
-            new { Dir = DrakeController.Direction.SE, Glyph = "↘", Center = false }
-        };
-        var pollerEntries = new List<DPadTouchPoller.Entry>();
-        foreach (var spec in buttons)
-        {
-            string btnName = "DPadButton_" + (spec.Center ? "Center" : spec.Dir.ToString());
-            var btnGo = new GameObject(btnName, typeof(RectTransform));
-            btnGo.transform.SetParent(padGo.transform, false);
-            var img = btnGo.AddComponent<Image>();
-            img.sprite = spec.Center ? circle : rounded;
-            img.type = spec.Center ? Image.Type.Simple : Image.Type.Sliced;
-            img.color = spec.Center
-                ? new Color(0.957f, 0.945f, 0.910f, 1f)
-                : new Color(0.992f, 0.988f, 0.973f, 1f);
-            var btn = btnGo.AddComponent<Button>();
-            btn.targetGraphic = img;
-            // DPadButton drives the pressed colours itself (web parity:
-            // red background, white glyph while pressed).
-            btn.transition = Selectable.Transition.None;
-            btn.navigation = new Navigation { mode = Navigation.Mode.None };
-
-            var textGo = new GameObject("Label", typeof(RectTransform));
-            textGo.transform.SetParent(btnGo.transform, false);
-            var textRect = textGo.GetComponent<RectTransform>();
-            textRect.anchorMin = Vector2.zero;
-            textRect.anchorMax = Vector2.one;
-            textRect.offsetMin = Vector2.zero;
-            textRect.offsetMax = Vector2.zero;
-            var txt = textGo.AddComponent<Text>();
-            txt.font = font;
-            txt.fontSize = spec.Center ? 36 : 46;
-            txt.fontStyle = FontStyle.Bold;
-            txt.alignment = TextAnchor.MiddleCenter;
-            txt.color = spec.Center ? puckRed : new Color(0.22f, 0.26f, 0.31f);
-            txt.text = spec.Glyph;
-            txt.raycastTarget = false;
-
-            var pad = btnGo.AddComponent<DPadButton>();
-            pad.drake = drake;
-            pad.direction = spec.Dir;
-            pad.hopInPlace = spec.Center;
-
-            pollerEntries.Add(new DPadTouchPoller.Entry
-            {
-                rect = btnGo.GetComponent<RectTransform>(),
-                button = pad
-            });
-        }
-
-        // Raw-touch fallback for the pad (see DPadTouchPoller): works
-        // even if the EventSystem chain misbehaves on a device.
-        var pollerGo = new GameObject("DPadTouchPoller");
-        pollerGo.transform.SetParent(canvasGo.transform, false);
-        var poller = pollerGo.AddComponent<DPadTouchPoller>();
-        poller.entries = pollerEntries.ToArray();
+        // Hint chip, bottom-centre: the D-pad is gone (two builds in a
+        // row its buttons would not fire on Tyler's phone), so tapping
+        // a space directly is the whole control scheme — say so.
+        var hintChip = MakeChip(safe.transform, rounded,
+            new Vector2(0f, 0f), new Vector2(600f, 54f), chipBg);
+        hintChip.name = "HintChip";
+        var hintRect = hintChip.GetComponent<RectTransform>();
+        hintRect.anchorMin = new Vector2(0.5f, 0f);
+        hintRect.anchorMax = new Vector2(0.5f, 0f);
+        hintRect.pivot = new Vector2(0.5f, 0f);
+        hintRect.anchoredPosition = new Vector2(0f, 26f);
+        var hintText = MakeChipText(hintChip.transform, font, 26, inkSoft, 0f);
+        hintText.alignment = TextAnchor.MiddleCenter;
+        hintText.text = "Tap a space \u2014 the drake will fly there";
+        hintChip.GetComponent<Image>().raycastTarget = false;
     }
 
     /// <summary>A cream pill (status chip) anchored to the top-left.</summary>
