@@ -58,13 +58,14 @@ jobs:
           sudo chmod 777 /usr/bin/unity-hub
 
       - name: Setup Unity (version from ProjectSettings/ProjectVersion.txt)
-        uses: buildalon/unity-setup@v2
+        uses: buildalon/unity-setup@v3
         with:
           # No build-targets: screenshots need no mobile modules.
+          # v3 required for Unity Hub 4.x detection (v2 fails "Hub not installed").
           cache-installation: true
 
       - name: Activate Unity license (Personal)
-        uses: buildalon/activate-unity-license@v2
+        uses: buildalon/activate-unity-license@v3
         with:
           license: personal
           username: ${{ secrets.UNITY_USERNAME }}

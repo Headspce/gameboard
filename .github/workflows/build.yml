@@ -62,18 +62,17 @@ jobs:
           sudo chmod 777 /usr/bin/unity-hub
 
       - name: Setup Unity (2022.3.62f1 + Android modules)
-        uses: buildalon/unity-setup@v2
+        uses: buildalon/unity-setup@v3
         with:
           # Editor version is auto-detected from ProjectSettings/ProjectVersion.txt
+          # v3 (Nov 2026) is required for Unity Hub 4.x: v2's bundled unity-cli
+          # cannot detect Hub 4.0.2 and fails with "Unity Hub is not installed"
+          # even when the Hub is present (runs 46056832015 / 46057257467).
           build-targets: Android
           cache-installation: true
-          # Use the Hub pre-installed above: the action's own hub install
-          # (auto-update) now lands a Hub its unity-cli cannot detect
-          # ("Unity Hub is not installed" — seen 2026-11-27, run 46056832015).
-          auto-update-hub: false
 
       - name: Activate Unity license (Personal)
-        uses: buildalon/activate-unity-license@v2
+        uses: buildalon/activate-unity-license@v3
         with:
           license: personal
           username: ${{ secrets.UNITY_USERNAME }}
@@ -100,7 +99,7 @@ jobs:
           fi
 
       - name: Build APK
-        uses: buildalon/unity-action@v3
+        uses: buildalon/unity-action@v4
         env:
           ANDROID_KEYSTORE_PATH: ${{ github.workspace }}/keystore/gameboard.p12
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -108,7 +107,7 @@ jobs:
         with:
           log-name: Android-Build
           build-target: Android
-          args: -quit -batchmode -executeMethod BuildScript.BuildAndroid
+          args: -quit -batchmode -nographics -executeMethod BuildScript.BuildAndroid
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
