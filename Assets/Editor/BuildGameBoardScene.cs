@@ -320,12 +320,12 @@ public static class BuildGameBoardScene
         // --- Current-space ring: a flat white ring on the drake's
         // space, as in the web version. DrakeController keeps it under
         // him (and moves it to the target space at hop start). ---
-        var ringMat = new Material(Shader.Find("Unlit/Transparent"))
+        var spaceRingMat = new Material(Shader.Find("Unlit/Transparent"))
         {
             name = "SpaceRingMat",
             mainTexture = MakeRingTexture()
         };
-        ringMat.renderQueue = 3001;
+        spaceRingMat.renderQueue = 3001;
         var ring = GameObject.CreatePrimitive(PrimitiveType.Plane);
         ring.name = "SpaceRing";
         var ringCollider = ring.GetComponent<MeshCollider>();
@@ -336,7 +336,7 @@ public static class BuildGameBoardScene
         ring.transform.position = new Vector3(drakeStart.x, 0.02f, drakeStart.y);
         // ~1.5x the disc footprint, with the disc's oval proportions.
         ring.transform.localScale = new Vector3(0.175f, 1f, 0.122f);
-        ring.GetComponent<MeshRenderer>().sharedMaterial = ringMat;
+        ring.GetComponent<MeshRenderer>().sharedMaterial = spaceRingMat;
         SceneManager.MoveGameObjectToScene(ring, scene);
         drakeController.spaceRing = ring.transform;
 
