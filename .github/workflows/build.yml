@@ -70,6 +70,11 @@ jobs:
           # even when the Hub is present (runs 46056832015 / 46057257467).
           build-targets: Android
           cache-installation: true
+          # 2022.3.62f1 is under Unity's Sept-2025 security alert (patched in
+          # 62f3); the new unity-cli refuses to install it without this
+          # explicit override. Personal prototype only — project upgrade to
+          # 62f3 is the clean follow-up.
+          allow-security-alert: true
 
       - name: Activate Unity license (Personal)
         uses: buildalon/activate-unity-license@v3
