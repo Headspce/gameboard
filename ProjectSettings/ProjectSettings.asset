@@ -11,8 +11,8 @@ PlayerSettings:
   defaultScreenHeight: 1080
   m_BundleVersion: 1.0
   applicationIdentifier:
-    Android: com.progranimation.duckwalk
-    Standalone: com.progranimation.duckwalk
+    Android: com.progranimation.gameboard
+    Standalone: com.progranimation.gameboard
   AndroidBundleVersionCode: 1
   AndroidMinSdkVersion: 24
   AndroidTargetSdkVersion: 34
