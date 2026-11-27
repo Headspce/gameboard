@@ -210,13 +210,13 @@ public static class BuildGameBoardScene
         }
 
         // --- The drake: the player character, standing on the front-left
-        // landing space (LandingSpace_3). Paper Mario style: the real
+        // landing space (LandingSpace_1). Paper Mario style: the real
         // character is the flat DrakeSprite plane further below, carrying
         // the sliced pixel-art views. The primitive-built mallard here —
         // grey ellipsoid body, chestnut breast, green head, yellow bill,
         // white neck ring, orange feet, built facing -z (toward the
         // camera) — is kept as a fallback and left INACTIVE. ---
-        var drakeStart = spacePositions[2]; // front-left space
+        var drakeStart = spacePositions[0]; // front-left space (near-left, as in the web version)
         var drake = new GameObject("Drake");
         // The spaces are flat discs now, so he stands at disc height.
         drake.transform.position = new Vector3(drakeStart.x, 0.02f, drakeStart.y);
@@ -277,6 +277,16 @@ public static class BuildGameBoardScene
         if (southSprite != null)
         {
             spriteRenderer.sprite = southSprite;
+            // Plant the feet on the space: the renderer hangs the sprite
+            // from its pivot, so lift the plane by the pivot's height.
+            // The importer is asked for a bottom pivot, but the committed
+            // .meta files can win over that in CI — with a centre pivot
+            // the drake rendered half-sunk into the board (seen in the
+            // 2026-11-27 verification screenshot). Because each texture's
+            // PPU is proportional to its height, this one lift is right
+            // for every direction view.
+            float pivotLift = southSprite.pivot.y / southSprite.pixelsPerUnit;
+            drakeSprite.transform.localPosition = new Vector3(0f, pivotLift, 0f);
         }
 
         // Soft blob shadow: a flat dark translucent disc on the board
@@ -301,7 +311,7 @@ public static class BuildGameBoardScene
 
         var drakeController = drake.AddComponent<DrakeController>();
         drakeController.spaces = spaceTransforms.ToArray();
-        drakeController.currentSpaceIndex = 2;
+        drakeController.currentSpaceIndex = 0;
         drakeController.standHeight = 0.02f;
         drakeController.placeholderModel = drakeModel.transform;
         drakeController.spriteObject = drakeSprite;

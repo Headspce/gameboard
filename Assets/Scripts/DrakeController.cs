@@ -189,7 +189,8 @@ public class DrakeController : MonoBehaviour
 
     /// <summary>
     /// Maps a movement vector on the board plane to one of the eight
-    /// directions. -z is north, +z is south, +x is east.
+    /// directions. +z is north (away from the camera, up-screen), -z is
+    /// south (toward the camera), +x is east.
     /// </summary>
     public static Direction DirectionFromVector(Vector3 v)
     {
@@ -198,8 +199,8 @@ public class DrakeController : MonoBehaviour
         {
             return Direction.S;
         }
-        // 0 degrees = north (-z), 90 = east (+x), 180 = south, 270 = west.
-        float angle = Mathf.Atan2(v.x, -v.z) * Mathf.Rad2Deg;
+        // 0 degrees = north (+z), 90 = east (+x), 180 = south, 270 = west.
+        float angle = Mathf.Atan2(v.x, v.z) * Mathf.Rad2Deg;
         if (angle < 0f)
         {
             angle += 360f;
@@ -304,8 +305,8 @@ public class DrakeController : MonoBehaviour
 
     /// <summary>
     /// Works out each space's column (0 = left, 1 = right) and row
-    /// (0 = back, 1 = front) from the spaces' actual positions, by
-    /// splitting both axes at their median. Runs once, lazily.
+    /// (0 = front/near the camera, 1 = back/far) from the spaces' actual
+    /// positions, by splitting both axes at their median. Runs once, lazily.
     /// </summary>
     private void EnsureGrid()
     {
@@ -361,7 +362,7 @@ public class DrakeController : MonoBehaviour
         {
             return "Space " + (index + 1);
         }
-        string row = spaceRows[index] == 0 ? "Back" : "Front";
+        string row = spaceRows[index] == 0 ? "Front" : "Back";
         string col = spaceColumns[index] == 0 ? "left" : "right";
         return row + "-" + col + " space";
     }
@@ -874,14 +875,14 @@ public class DrakeController : MonoBehaviour
     {
         switch (dir)
         {
-            case Direction.N: return new Vector3(0f, 0f, -1f);
-            case Direction.NE: return new Vector3(0.7071f, 0f, -0.7071f);
+            case Direction.N: return new Vector3(0f, 0f, 1f);
+            case Direction.NE: return new Vector3(0.7071f, 0f, 0.7071f);
             case Direction.E: return new Vector3(1f, 0f, 0f);
-            case Direction.SE: return new Vector3(0.7071f, 0f, 0.7071f);
-            case Direction.S: return new Vector3(0f, 0f, 1f);
-            case Direction.SW: return new Vector3(-0.7071f, 0f, 0.7071f);
+            case Direction.SE: return new Vector3(0.7071f, 0f, -0.7071f);
+            case Direction.S: return new Vector3(0f, 0f, -1f);
+            case Direction.SW: return new Vector3(-0.7071f, 0f, -0.7071f);
             case Direction.W: return new Vector3(-1f, 0f, 0f);
-            case Direction.NW: return new Vector3(-0.7071f, 0f, -0.7071f);
+            case Direction.NW: return new Vector3(-0.7071f, 0f, 0.7071f);
             default: return Vector3.zero;
         }
     }
