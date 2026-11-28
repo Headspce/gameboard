@@ -1,24 +1,26 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 /// <summary>
-/// TEMPORARY diagnostic build aid (added 2026-11-27): proves where
-/// Tyler's phone taps die. It polls input at the rawest level Unity
-/// offers — TouchPhase.Began and Input.GetMouseButtonDown in Update,
-/// no UI events, no pointer handlers — and for every tap it:
-///   * fires a red ripple ring at the tap point (pure visual proof
-///     the tap reached the game), and
-///   * appends a line to the on-screen log (top-left, under the
-///     chips): tap number, screen coordinates, which input channel
-///     fired, what the scene raycast / board-plane fallback found,
-///     and whether the EventSystem thought the tap was over UI.
-/// It also logs flight starts and landings from DrakeController's
-/// MoveStarted / MoveLanded events. If the ripple never appears, the
-/// input never reaches Unity at all; if the ripple appears but the
-/// drake does not move, the log line says which layer said no.
-/// Remove once tap-to-move is confirmed working on Tyler's phone.
+/// TEMPORARY diagnostic build aid (added 2026-11-27, v2 same day):
+/// Tyler's phone runs CrystalViz (also Unity) with working taps, but
+/// GameBoard taps register nothing — the panel shows its startup lines
+/// and then silence. v2 answers two questions on screen:
+///   1. Is Update() even running? A heartbeat line rewrites itself
+///      with seconds since launch, the live Input.touchCount, the
+///      mouse-held state, the drake's moving state and the frame
+///      count. Frozen heartbeat = Update died. Ticking heartbeat with
+///      touches stuck at 0 while Tyler taps = input truly never
+///      reaches this app.
+///   2. Is something throwing? The whole Update body is wrapped in
+///      try/catch and any exception is printed INTO the panel instead
+///      of dying silently in logcat.
+/// Every detected tap still fires the red ripple and a log line with
+/// the raycast result, labelled by the channel that saw it (touch /
+/// mouse). Remove once tap-to-move is confirmed working.
 /// </summary>
 public class TapDiagnostics : MonoBehaviour
 {
@@ -31,6 +33,9 @@ public class TapDiagnostics : MonoBehaviour
     private readonly List<Ripple> ripples = new List<Ripple>();
     private int tapCount;
     private Sprite ringSprite;
+    private string heartbeat = "alive 0s | tch 0 | mouse 0 | drake ? | f 0";
+    private float lastBeat;
+    private string lastException;
 
     private class Ripple
     {
@@ -41,13 +46,21 @@ public class TapDiagnostics : MonoBehaviour
 
     private void Start()
     {
-        Log("tap log ready");
-        Log("touch supported: " + Input.touchSupported +
-            ", mouse-sim: " + Input.simulateMouseWithTouches);
-        if (drake != null)
+        try
         {
-            drake.MoveStarted += OnMoveStarted;
-            drake.MoveLanded += OnMoveLanded;
+            Log("tap log ready");
+            Log("touch supported: " + Input.touchSupported +
+                ", mouse-sim: " + Input.simulateMouseWithTouches);
+            if (drake != null)
+            {
+                drake.MoveStarted += OnMoveStarted;
+                drake.MoveLanded += OnMoveLanded;
+            }
+            RefreshText();
+        }
+        catch (Exception e)
+        {
+            ReportException("Start", e);
         }
     }
 
@@ -77,15 +90,46 @@ public class TapDiagnostics : MonoBehaviour
 
     private void Update()
     {
-        // Raw input polling: touch first (it is the phone's real
-        // channel); the mouse channel only counts when no touch began
-        // this frame, so one physical tap is never double-logged.
-        Vector2 pos;
-        string channel;
+        try
+        {
+            UpdateHeartbeat();
+            PollTaps();
+            UpdateRipples();
+        }
+        catch (Exception e)
+        {
+            ReportException("Update", e);
+        }
+    }
+
+    /// <summary>Rewrites the heartbeat line ~4x a second. If this line
+    /// is frozen on Tyler's screen, Update is not running; if it ticks
+    /// while "tch" stays 0 through his taps, no input reaches the
+    /// app at all.</summary>
+    private void UpdateHeartbeat()
+    {
+        float now = Time.realtimeSinceStartup;
+        if (now - lastBeat < 0.25f)
+        {
+            return;
+        }
+        lastBeat = now;
+        heartbeat = "alive " + (int)now + "s | tch " + Input.touchCount +
+            " | mouse " + (Input.GetMouseButton(0) ? 1 : 0) +
+            " | drake " + (drake == null ? "?" : (drake.IsMoving ? "flying" : "idle")) +
+            " | f " + Time.frameCount;
+        RefreshText();
+    }
+
+    private void PollTaps()
+    {
+        // Raw input polling: touch first (the phone's real channel);
+        // the mouse channel only counts when no touch began this
+        // frame, so one physical tap is never double-logged.
+        Vector2 pos = Vector2.zero;
+        string channel = "";
         int fingerId = -1;
         bool tapped = false;
-        pos = Vector2.zero;
-        channel = "";
 
         if (Input.touchCount > 0)
         {
@@ -113,8 +157,6 @@ public class TapDiagnostics : MonoBehaviour
         {
             OnTap(pos, channel, fingerId);
         }
-
-        UpdateRipples();
     }
 
     private void OnTap(Vector2 pos, string channel, int fingerId)
@@ -243,6 +285,27 @@ public class TapDiagnostics : MonoBehaviour
         return Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f));
     }
 
+    /// <summary>Prints an exception into the panel (first line of the
+    /// stack included), deduplicated so a per-frame throw doesn't
+    /// flood the log buffer.</summary>
+    private void ReportException(string where, Exception e)
+    {
+        string msg = where + " EXC: " + e.GetType().Name + ": " + e.Message;
+        if (msg == lastException)
+        {
+            return;
+        }
+        lastException = msg;
+        string stack = e.StackTrace;
+        if (!string.IsNullOrEmpty(stack))
+        {
+            int nl = stack.IndexOf('\n');
+            msg += " @ " + (nl >= 0 ? stack.Substring(0, nl).Trim() : stack.Trim());
+        }
+        Log(msg);
+        RefreshText();
+    }
+
     private void Log(string line)
     {
         lines.Add(line);
@@ -250,9 +313,17 @@ public class TapDiagnostics : MonoBehaviour
         {
             lines.RemoveAt(0);
         }
-        if (logText != null)
+        RefreshText();
+    }
+
+    private void RefreshText()
+    {
+        if (logText == null)
         {
-            logText.text = string.Join("\n", lines.ToArray());
+            return;
         }
+        logText.text = lines.Count == 0
+            ? heartbeat
+            : heartbeat + "\n" + string.Join("\n", lines.ToArray());
     }
 }

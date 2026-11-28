@@ -603,7 +603,7 @@ public static class BuildGameBoardScene
         logRect.anchorMax = new Vector2(0f, 1f);
         logRect.pivot = new Vector2(0f, 1f);
         logRect.anchoredPosition = new Vector2(18f, -92f);
-        logRect.sizeDelta = new Vector2(760f, 200f);
+        logRect.sizeDelta = new Vector2(760f, 240f);
         var logBg = logPanel.AddComponent<Image>();
         logBg.color = new Color(0f, 0f, 0f, 0.45f);
         logBg.raycastTarget = false;
