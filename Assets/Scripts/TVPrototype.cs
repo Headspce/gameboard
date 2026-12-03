@@ -1,16 +1,42 @@
+using System;
 using System.Collections;
+using System.Collections.Generic;
+using System.IO;
 using UnityEngine;
+using UnityEngine.Events;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
+#if UNITY_ANDROID && !UNITY_EDITOR
+using UnityEngine.Android;
+#endif
 
 /// <summary>
-/// TV Static prototype (Tyler, Dec 2 2026): a TV in the center of a portrait
-/// phone screen showing heavy animated static. One button directly below the
-/// TV ("CHANGE CHANNEL") swaps the TV to a different procedurally drawn
-/// channel image after a short static burst, cycling:
-/// static -> color bars -> sunset -> ocean -> night city -> green field ->
-/// back to static. Everything is built in code; no scene authoring, no
-/// external assets.
+/// TV Static prototype v2 (Tyler, Dec 3 2026).
+///
+/// A TV in the center of a portrait phone screen showing heavy animated
+/// static. Three big buttons in a row under the TV:
+///   POWER  (left)   - turns the TV off (black screen + red standby dot) and
+///                     back on; powering on returns to static. While off the
+///                     other two buttons are disabled.
+///   STATIC (middle) - jumps straight to the animated static from any image.
+///   IMAGE  (right)  - cycles to the next image in the catalogue after a
+///                     short ~0.35s static burst.
+///
+/// The catalogue is the five built-in procedural channels (color bars,
+/// sunset, ocean, night city, green field) PLUS any .jpg/.jpeg/.png files
+/// the user drops into the public Pictures/TVStatic folder on the phone.
+/// The folder is scanned fresh on every app launch (after a runtime media
+/// permission request), so new images appear without rebuilding the APK.
+/// User images are cover-cropped to the TV's 16:9 screen via uvRect (no
+/// distortion, edges trimmed).
+///
+/// v2 input hardening (v1's single button was unreliable on Tyler's phone):
+/// every decorative graphic has raycastTarget = false so only the three
+/// buttons can receive touches, the buttons are large targets with
+/// color-tint pressed states plus a press-scale effect, and the static
+/// fill uses a cheap xorshift PRNG instead of per-pixel Random.Range so
+/// the main thread stays responsive and quick taps are not dropped.
+/// Everything is built in code; no scene authoring, no external assets.
 /// </summary>
 public class TVPrototype : MonoBehaviour
 {
@@ -18,26 +44,45 @@ public class TVPrototype : MonoBehaviour
     private const int StaticH = 144;
     private const int ChanW = 512;
     private const int ChanH = 288;
+    private const float ScreenAspect = 16f / 9f;
+    private const int MaxUserImages = 40;
+
+    private class ChannelEntry
+    {
+        public Texture2D tex;   // null for the animated-static entry (index 0)
+        public string name;
+    }
 
     private RawImage screenImage;
     private Text channelLabel;
+    private Image standbyDot;
+    private Button staticButton;
+    private Button imageButton;
+
     private Texture2D staticTex;
     private Color32[] staticPixels;
-    private Texture2D[] channelTex;   // index 1..5 (0 = static, no texture)
-    private string[] channelNames = { "STATIC", "COLOR BARS", "SUNSET", "OCEAN", "NIGHT CITY", "GREEN FIELD" };
-    private int channel = 0;          // 0 = full static
+    private Texture2D blackTex;
+    private uint rngState = 0x9E3779B9u;
+
+    private readonly List<ChannelEntry> catalogue = new List<ChannelEntry>();
+    private int channel = 0;          // index into catalogue; 0 = animated static
+    private bool powerOn = true;
     private float burst = 0f;         // >0 while a channel-change static burst plays
     private int pendingChannel = 0;
-    private int frame = 0;
     private float rollOffset = 0f;
 
-    private void Start()
+    private IEnumerator Start()
     {
         Screen.orientation = ScreenOrientation.Portrait;
-        BuildUI();
         BuildStaticTexture();
         BuildChannelTextures();
+        BuildUI();
         ShowStatic();
+#if UNITY_ANDROID && !UNITY_EDITOR
+        yield return RequestPermissionAndScan();
+#else
+        yield return null;
+#endif
     }
 
     // ---------------------------------------------------------------- UI build
@@ -59,7 +104,7 @@ public class TVPrototype : MonoBehaviour
         scaler.matchWidthOrHeight = 0.5f;
         canvasGo.AddComponent<GraphicRaycaster>();
 
-        // Dark room background.
+        // Dark room background (never raycasts).
         var bg = MakePanel(canvasGo.transform, "Background", new Color(0.04f, 0.04f, 0.07f, 1f));
         Stretch(bg.rectTransform, 0f, 0f, 1f, 1f);
 
@@ -71,10 +116,12 @@ public class TVPrototype : MonoBehaviour
         frt.offsetMin = Vector2.zero;
         frt.offsetMax = Vector2.zero;
 
-        // Screen inside the frame (small inset = bezel).
+        // Screen inside the frame (small inset = bezel). raycastTarget is
+        // false so the screen can NEVER swallow a touch meant for a button.
         var screenGo = new GameObject("TVScreen");
         screenGo.transform.SetParent(framePanel.transform, false);
         screenImage = screenGo.AddComponent<RawImage>();
+        screenImage.raycastTarget = false;
         var srt = screenImage.rectTransform;
         srt.anchorMin = new Vector2(0.035f, 0.06f);
         srt.anchorMax = new Vector2(0.965f, 0.94f);
@@ -91,6 +138,21 @@ public class TVPrototype : MonoBehaviour
         lrt.offsetMax = Vector2.zero;
         channelLabel.gameObject.AddComponent<Shadow>().effectColor = new Color(0, 0, 0, 0.8f);
 
+        // Standby dot in the bottom-right corner of the screen; only visible
+        // while the TV is off.
+        var dotGo = new GameObject("StandbyDot");
+        dotGo.transform.SetParent(screenGo.transform, false);
+        standbyDot = dotGo.AddComponent<Image>();
+        standbyDot.sprite = MakeCircleSprite();
+        standbyDot.color = new Color(0.92f, 0.12f, 0.10f, 1f);
+        standbyDot.raycastTarget = false;
+        var drt = standbyDot.rectTransform;
+        drt.anchorMin = new Vector2(0.945f, 0.025f);
+        drt.anchorMax = new Vector2(0.988f, 0.105f);
+        drt.offsetMin = Vector2.zero;
+        drt.offsetMax = Vector2.zero;
+        dotGo.SetActive(false);
+
         // Small stand under the TV.
         var stand = MakePanel(canvasGo.transform, "TVStand", new Color(0.08f, 0.08f, 0.10f, 1f));
         var strt = stand.rectTransform;
@@ -99,32 +161,58 @@ public class TVPrototype : MonoBehaviour
         strt.offsetMin = Vector2.zero;
         strt.offsetMax = Vector2.zero;
 
-        // The one button, directly below the TV.
-        var btnGo = new GameObject("ChangeChannelButton");
-        btnGo.transform.SetParent(canvasGo.transform, false);
-        var btnImg = btnGo.AddComponent<Image>();
-        btnImg.color = new Color(0.85f, 0.20f, 0.16f, 1f);
-        var brt = btnGo.GetComponent<RectTransform>();
-        brt.anchorMin = new Vector2(0.15f, 0.315f);
-        brt.anchorMax = new Vector2(0.85f, 0.395f);
-        brt.offsetMin = Vector2.zero;
-        brt.offsetMax = Vector2.zero;
-        var button = btnGo.AddComponent<Button>();
-        button.targetGraphic = btnImg;
-        button.onClick.AddListener(OnChangeChannel);
+        // Three big buttons in a row directly below the TV.
+        MakeButton(canvasGo.transform, "PowerButton", "POWER", new Color(0.85f, 0.20f, 0.16f, 1f),
+            0.06f, 0.34f, OnPower);
+        staticButton = MakeButton(canvasGo.transform, "StaticButton", "STATIC", new Color(0.30f, 0.38f, 0.52f, 1f),
+            0.36f, 0.64f, OnStatic);
+        imageButton = MakeButton(canvasGo.transform, "ImageButton", "IMAGE", new Color(0.15f, 0.55f, 0.40f, 1f),
+            0.66f, 0.94f, OnImage);
 
-        var btnText = MakeText(btnGo.transform, "ButtonLabel", "CHANGE CHANNEL", 52, TextAnchor.MiddleCenter,
-            Color.white);
-        Stretch(btnText.rectTransform, 0f, 0f, 1f, 1f);
-
-        // Hint line under the button.
-        var hint = MakeText(canvasGo.transform, "Hint", "Tap the button to change the channel", 32,
-            TextAnchor.MiddleCenter, new Color(0.65f, 0.65f, 0.72f, 1f));
+        // Discreet hint line under the buttons.
+        var hint = MakeText(canvasGo.transform, "Hint",
+            "Add your own images: put them in Pictures/TVStatic and reopen the app", 30,
+            TextAnchor.MiddleCenter, new Color(0.55f, 0.55f, 0.62f, 1f));
         var hrt = hint.rectTransform;
-        hrt.anchorMin = new Vector2(0.1f, 0.25f);
-        hrt.anchorMax = new Vector2(0.9f, 0.30f);
+        hrt.anchorMin = new Vector2(0.08f, 0.222f);
+        hrt.anchorMax = new Vector2(0.92f, 0.282f);
         hrt.offsetMin = Vector2.zero;
         hrt.offsetMax = Vector2.zero;
+    }
+
+    private Button MakeButton(Transform parent, string name, string label, Color color,
+        float x0, float x1, UnityAction onClick)
+    {
+        var btnGo = new GameObject(name);
+        btnGo.transform.SetParent(parent, false);
+        var btnImg = btnGo.AddComponent<Image>();
+        btnImg.color = color;
+        var brt = btnGo.GetComponent<RectTransform>();
+        brt.anchorMin = new Vector2(x0, 0.298f);
+        brt.anchorMax = new Vector2(x1, 0.393f);
+        brt.offsetMin = Vector2.zero;
+        brt.offsetMax = Vector2.zero;
+
+        var button = btnGo.AddComponent<Button>();
+        button.targetGraphic = btnImg;
+        button.transition = Button.Transition.ColorTint;
+        var cb = button.colors;
+        cb.normalColor = color;
+        cb.highlightedColor = Color.Lerp(color, Color.white, 0.15f);
+        cb.pressedColor = Color.Lerp(color, Color.black, 0.35f);
+        cb.selectedColor = color;
+        cb.disabledColor = new Color(0.32f, 0.32f, 0.36f, 1f);
+        cb.colorMultiplier = 1f;
+        cb.fadeDuration = 0.05f;
+        button.colors = cb;
+        button.onClick.AddListener(onClick);
+        btnGo.AddComponent<PressScale>();
+
+        var btnText = MakeText(btnGo.transform, "ButtonLabel", label, 46, TextAnchor.MiddleCenter,
+            Color.white);
+        btnText.fontStyle = FontStyle.Bold;
+        Stretch(btnText.rectTransform, 0f, 0f, 1f, 1f);
+        return button;
     }
 
     private Image MakePanel(Transform parent, string name, Color color)
@@ -133,6 +221,7 @@ public class TVPrototype : MonoBehaviour
         go.transform.SetParent(parent, false);
         var img = go.AddComponent<Image>();
         img.color = color;
+        img.raycastTarget = false;   // decoration only; buttons are the only touch targets
         return img;
     }
 
@@ -146,6 +235,7 @@ public class TVPrototype : MonoBehaviour
         t.alignment = anchor;
         t.color = color;
         t.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        t.raycastTarget = false;     // labels never block touches
         return t;
     }
 
@@ -157,6 +247,25 @@ public class TVPrototype : MonoBehaviour
         rt.offsetMax = Vector2.zero;
     }
 
+    private Sprite MakeCircleSprite()
+    {
+        const int s = 64;
+        var tex = new Texture2D(s, s, TextureFormat.RGBA32, false);
+        var px = new Color32[s * s];
+        float c = (s - 1) * 0.5f;
+        float r = s * 0.5f - 1f;
+        for (int y = 0; y < s; y++)
+            for (int x = 0; x < s; x++)
+            {
+                float dx = x - c, dy = y - c;
+                bool inside = dx * dx + dy * dy <= r * r;
+                px[y * s + x] = inside ? new Color32(255, 255, 255, 255) : new Color32(0, 0, 0, 0);
+            }
+        tex.SetPixels32(px);
+        tex.Apply();
+        return Sprite.Create(tex, new Rect(0, 0, s, s), new Vector2(0.5f, 0.5f));
+    }
+
     // ------------------------------------------------------------- static noise
     private void BuildStaticTexture()
     {
@@ -164,6 +273,22 @@ public class TVPrototype : MonoBehaviour
         staticTex.filterMode = FilterMode.Point;
         staticTex.wrapMode = TextureWrapMode.Clamp;
         staticPixels = new Color32[StaticW * StaticH];
+
+        blackTex = new Texture2D(1, 1, TextureFormat.RGB24, false);
+        blackTex.SetPixel(0, 0, Color.black);
+        blackTex.Apply();
+    }
+
+    private uint NextRandom()
+    {
+        // xorshift32: same white-noise look as Random.Range snow, but cheap
+        // enough per pixel that the main thread stays free for touch input.
+        uint x = rngState;
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        rngState = x;
+        return x;
     }
 
     private void UpdateStaticTexture()
@@ -175,15 +300,18 @@ public class TVPrototype : MonoBehaviour
 
         for (int y = 0; y < StaticH; y++)
         {
-            float rollBoost = 0f;
+            int rollBoost = 0;
             int dy = Mathf.Abs(y - rollY);
-            if (dy < 6) rollBoost = (6 - dy) * 14f;
+            if (dy < 6) rollBoost = (6 - dy) * 14;
+            int rowBase = y * StaticW;
             for (int x = 0; x < StaticW; x++)
             {
-                int v = Random.Range(0, 256);
-                // Slight flicker: bias brightness randomly per frame.
-                v = Mathf.Clamp((int)(v * Random.Range(0.82f, 1.12f) + rollBoost), 0, 255);
-                staticPixels[y * StaticW + x] = new Color32((byte)v, (byte)v, (byte)v, 255);
+                int v = (int)(NextRandom() >> 24);
+                // Slight per-pixel flicker, as in v1 (gain 0.82x..1.12x).
+                int gainPct = 82 + (int)(NextRandom() % 31u);
+                v = Mathf.Clamp(v * gainPct / 100 + rollBoost, 0, 255);
+                byte b = (byte)v;
+                staticPixels[rowBase + x] = new Color32(b, b, b, 255);
             }
         }
         staticTex.SetPixels32(staticPixels);
@@ -193,12 +321,13 @@ public class TVPrototype : MonoBehaviour
     // ---------------------------------------------------------------- channels
     private void BuildChannelTextures()
     {
-        channelTex = new Texture2D[6];
-        channelTex[1] = MakeColorBars();
-        channelTex[2] = MakeSunset();
-        channelTex[3] = MakeOcean();
-        channelTex[4] = MakeNightCity();
-        channelTex[5] = MakeGreenField();
+        catalogue.Clear();
+        catalogue.Add(new ChannelEntry { tex = null, name = "STATIC" });
+        catalogue.Add(new ChannelEntry { tex = MakeColorBars(), name = "COLOR BARS" });
+        catalogue.Add(new ChannelEntry { tex = MakeSunset(), name = "SUNSET" });
+        catalogue.Add(new ChannelEntry { tex = MakeOcean(), name = "OCEAN" });
+        catalogue.Add(new ChannelEntry { tex = MakeNightCity(), name = "NIGHT CITY" });
+        catalogue.Add(new ChannelEntry { tex = MakeGreenField(), name = "GREEN FIELD" });
     }
 
     private Texture2D NewChannelTex()
@@ -305,7 +434,7 @@ public class TVPrototype : MonoBehaviour
             int w = 8 + (ChanH * 2 / 3 - y) / 6;
             int cx = 380 + (int)(6f * Mathf.Sin(y * 0.35f));
             for (int x = cx - w; x < cx + w; x++)
-                if (Random.value < 0.75f) SetPx(px, x, y, new Color(1f, 0.9f, 0.6f));
+                if (UnityEngine.Random.value < 0.75f) SetPx(px, x, y, new Color(1f, 0.9f, 0.6f));
         }
         // Wavy foam lines + sandy shore at the very bottom.
         for (int x = 0; x < ChanW; x++)
@@ -335,7 +464,6 @@ public class TVPrototype : MonoBehaviour
         DrawDisc(px, 80, 244, 19, new Color(0.10f, 0.12f, 0.30f)); // crescent shadow
         // Skyline: deterministic buildings with lit windows.
         int x = 0;
-        int b = 0;
         while (x < ChanW)
         {
             int bw = 26 + rng.Next(30);
@@ -347,7 +475,6 @@ public class TVPrototype : MonoBehaviour
                     if (rng.NextDouble() < 0.45)
                         DrawRect(px, x + wx, wy, 5, 7, new Color(1f, 0.85f, 0.45f));
             x += bw + 2;
-            b++;
         }
         tex.SetPixels32(px); tex.Apply();
         return tex;
@@ -386,36 +513,215 @@ public class TVPrototype : MonoBehaviour
         DrawDisc(px, cx + 4, cy + 6, 13, Color.white);
     }
 
-    // ---------------------------------------------------------------- behaviour
-    private void OnChangeChannel()
+    // ------------------------------------------------------- runtime catalogue
+#if UNITY_ANDROID && !UNITY_EDITOR
+    private IEnumerator RequestPermissionAndScan()
     {
-        pendingChannel = (channel + 1) % 6;
+        // Android 13+ splits media access out of external storage.
+        string perm = AndroidSdkInt() >= 33
+            ? "android.permission.READ_MEDIA_IMAGES"
+            : "android.permission.READ_EXTERNAL_STORAGE";
+
+        if (Permission.HasUserAuthorizedPermission(perm))
+        {
+            ScanUserImages();
+            yield break;
+        }
+
+        bool finished = false;
+        bool granted = false;
+        var callbacks = new PermissionCallbacks();
+        callbacks.PermissionGranted += p => { granted = true; finished = true; };
+        callbacks.PermissionDenied += p => { finished = true; };
+        callbacks.PermissionDeniedAndDontAskAgain += p => { finished = true; };
+        Permission.RequestUserPermission(perm, callbacks);
+
+        float waited = 0f;
+        while (!finished && waited < 60f)
+        {
+            waited += Time.unscaledDeltaTime;
+            yield return null;
+        }
+
+        if (granted) ScanUserImages();
+        else Debug.Log("TVStatic: media permission not granted; built-in channels only.");
+    }
+
+    private static int AndroidSdkInt()
+    {
+        try
+        {
+            using (var version = new AndroidJavaClass("android.os.Build$VERSION"))
+            {
+                return version.GetStatic<int>("SDK_INT");
+            }
+        }
+        catch (Exception e)
+        {
+            Debug.Log("TVStatic: SDK_INT lookup failed: " + e.Message);
+            return 0;
+        }
+    }
+
+    private static string GetUserFolder()
+    {
+        try
+        {
+            using (var env = new AndroidJavaClass("android.os.Environment"))
+            using (var dir = env.CallStatic<AndroidJavaObject>("getExternalStoragePublicDirectory", "Pictures"))
+            {
+                return Path.Combine(dir.Call<string>("getAbsolutePath"), "TVStatic");
+            }
+        }
+        catch (Exception e)
+        {
+            Debug.Log("TVStatic: Pictures lookup failed (" + e.Message + "); using fallback path.");
+            return "/storage/emulated/0/Pictures/TVStatic";
+        }
+    }
+
+    private void ScanUserImages()
+    {
+        try
+        {
+            string folder = GetUserFolder();
+            if (!Directory.Exists(folder))
+            {
+                Debug.Log("TVStatic: no user folder at " + folder);
+                return;
+            }
+
+            var files = new List<string>();
+            foreach (var f in Directory.GetFiles(folder))
+            {
+                string ext = Path.GetExtension(f).ToLowerInvariant();
+                if (ext == ".jpg" || ext == ".jpeg" || ext == ".png") files.Add(f);
+            }
+            files.Sort(StringComparer.OrdinalIgnoreCase);
+
+            int added = 0;
+            foreach (var f in files)
+            {
+                if (added >= MaxUserImages) break;
+                try
+                {
+                    byte[] bytes = File.ReadAllBytes(f);
+                    var tex = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+                    tex.wrapMode = TextureWrapMode.Clamp;
+                    if (!tex.LoadImage(bytes))
+                    {
+                        Destroy(tex);
+                        continue;
+                    }
+                    string name = Path.GetFileNameWithoutExtension(f).ToUpperInvariant();
+                    if (name.Length > 20) name = name.Substring(0, 20);
+                    catalogue.Add(new ChannelEntry { tex = tex, name = name });
+                    added++;
+                }
+                catch (Exception e)
+                {
+                    Debug.Log("TVStatic: could not load " + f + ": " + e.Message);
+                }
+            }
+            Debug.Log("TVStatic: user images added: " + added + "; catalogue size " + catalogue.Count);
+        }
+        catch (Exception e)
+        {
+            // Permission denied or folder unreadable: built-ins still work.
+            Debug.Log("TVStatic: user image scan failed: " + e.Message);
+        }
+    }
+#endif
+
+    // ---------------------------------------------------------------- behaviour
+    private void OnPower()
+    {
+        powerOn = !powerOn;
+        burst = 0f;
+        if (powerOn)
+        {
+            standbyDot.gameObject.SetActive(false);
+            staticButton.interactable = true;
+            imageButton.interactable = true;
+            ShowStatic();
+        }
+        else
+        {
+            screenImage.texture = blackTex;
+            screenImage.uvRect = new Rect(0f, 0f, 1f, 1f);
+            channelLabel.text = "";
+            standbyDot.gameObject.SetActive(true);
+            staticButton.interactable = false;
+            imageButton.interactable = false;
+        }
+    }
+
+    private void OnStatic()
+    {
+        if (!powerOn) return;
+        burst = 0f;
+        ShowStatic();
+    }
+
+    private void OnImage()
+    {
+        if (!powerOn) return;
+        if (catalogue.Count <= 1) return;
+        pendingChannel = (channel + 1) % catalogue.Count;
         burst = 0.35f;
     }
 
     private void ShowStatic()
     {
+        channel = 0;
         screenImage.texture = staticTex;
+        screenImage.uvRect = new Rect(0f, 0f, 1f, 1f);
         channelLabel.text = "CH --  •  STATIC";
+    }
+
+    private void ShowChannel(int index)
+    {
+        channel = index;
+        var entry = catalogue[index];
+        screenImage.texture = entry.tex;
+        screenImage.uvRect = CoverCropRect(entry.tex);
+        channelLabel.text = "CH " + (index + 1) + "  •  " + entry.name;
+    }
+
+    /// <summary>
+    /// Cover-crop: returns the centered sub-rect of the texture that has the
+    /// TV screen's 16:9 aspect, so the image fills the screen with no
+    /// distortion and the overflow edges trimmed.
+    /// </summary>
+    private static Rect CoverCropRect(Texture2D tex)
+    {
+        float t = (float)tex.width / tex.height;
+        if (t > ScreenAspect)
+        {
+            float w = ScreenAspect / t;
+            return new Rect((1f - w) * 0.5f, 0f, w, 1f);
+        }
+        if (t < ScreenAspect)
+        {
+            float h = t / ScreenAspect;
+            return new Rect(0f, (1f - h) * 0.5f, 1f, h);
+        }
+        return new Rect(0f, 0f, 1f, 1f);
     }
 
     private void Update()
     {
-        frame++;
+        if (!powerOn) return;
         if (burst > 0f)
         {
             burst -= Time.deltaTime;
             UpdateStaticTexture();
             screenImage.texture = staticTex;
+            screenImage.uvRect = new Rect(0f, 0f, 1f, 1f);
             if (burst <= 0f)
             {
-                channel = pendingChannel;
-                if (channel == 0) ShowStatic();
-                else
-                {
-                    screenImage.texture = channelTex[channel];
-                    channelLabel.text = "CH " + (channel + 1) + "  •  " + channelNames[channel];
-                }
+                if (pendingChannel == 0) ShowStatic();
+                else ShowChannel(pendingChannel);
             }
             return;
         }
@@ -425,5 +731,34 @@ public class TVPrototype : MonoBehaviour
             UpdateStaticTexture();
             screenImage.texture = staticTex;
         }
+    }
+}
+
+/// <summary>
+/// Tactile feedback for the TV buttons: scales the button to 93% while a
+/// finger is on it, so a registered press is visible immediately.
+/// </summary>
+public class PressScale : MonoBehaviour, IPointerDownHandler, IPointerUpHandler, IPointerExitHandler
+{
+    private Vector3 baseScale = Vector3.one;
+
+    private void Awake()
+    {
+        baseScale = transform.localScale;
+    }
+
+    public void OnPointerDown(PointerEventData eventData)
+    {
+        transform.localScale = baseScale * 0.93f;
+    }
+
+    public void OnPointerUp(PointerEventData eventData)
+    {
+        transform.localScale = baseScale;
+    }
+
+    public void OnPointerExit(PointerEventData eventData)
+    {
+        transform.localScale = baseScale;
     }
 }

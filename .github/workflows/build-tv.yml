@@ -2,7 +2,7 @@ name: Build TV Static APK
 
 # Builds TVStatic.apk from the TVPrototype scene (generated at build time by
 # BuildTVScript.BuildAndroid) and publishes it as a GitHub Release asset
-# (tag tv-static-v1) — the Actions artifact quota has been full before, so
+# (tag tv-static-v2) — the Actions artifact quota has been full before, so
 # the release asset is the deliverable route. Manual dispatch ONLY.
 # Requires UNITY_USERNAME and UNITY_PASSWORD repo secrets. No keystore:
 # the APK uses Unity's debug signing.
@@ -97,8 +97,8 @@ jobs:
         run: |
           set -e
           ls -la Builds/Android/
-          if ! gh release view tv-static-v1 > /dev/null 2>&1; then
-            gh release create tv-static-v1 --target "${{ github.sha }}" --title "TV Static v1" --notes "TV Static prototype APK (debug-signed). TV in the center of the screen with animated static; CHANGE CHANNEL button below cycles color bars, sunset, ocean, night city, green field, then back to static."
+          if ! gh release view tv-static-v2 > /dev/null 2>&1; then
+            gh release create tv-static-v2 --target "${{ github.sha }}" --title "TV Static v2" --notes "TV Static prototype v2 (debug-signed). Three buttons under the TV: POWER (on/off with standby dot), STATIC (jump to animated static), IMAGE (next picture, with the static-burst transition). The IMAGE cycle includes the built-in channels (color bars, sunset, ocean, night city, green field) plus any .jpg/.jpeg/.png files placed in the phone's Pictures/TVStatic folder — the folder is scanned fresh on every launch, so new images appear without reinstalling. Uninstall the v1 app first if Android refuses the install (debug signing key differs per build)."
           fi
-          gh release upload tv-static-v1 Builds/Android/TVStatic.apk --clobber
-          gh release view tv-static-v1
+          gh release upload tv-static-v2 Builds/Android/TVStatic.apk --clobber
+          gh release view tv-static-v2
