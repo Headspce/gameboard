@@ -5,10 +5,12 @@
      images from the public Pictures/TVStatic folder:
        - READ_MEDIA_IMAGES     (Android 13+, API 33+)
        - READ_EXTERNAL_STORAGE (older Android, capped at API 32)
+     Plus VIBRATE for the ~30ms haptic tick on button presses (v3).
      Unity merges this with its library manifests at build time. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
   <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
   <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+  <uses-permission android:name="android.permission.VIBRATE" />
   <application>
     <activity android:name="com.unity3d.player.UnityPlayerActivity" android:theme="@style/UnityThemeSelector">
       <intent-filter>

@@ -11,7 +11,7 @@ using UnityEngine.Android;
 #endif
 
 /// <summary>
-/// TV Static prototype v2 (Tyler, Dec 3 2026).
+/// TV Static prototype v3 (Tyler, Dec 3 2026).
 ///
 /// A TV in the center of a portrait phone screen showing heavy animated
 /// static. Three big buttons in a row under the TV:
@@ -32,10 +32,20 @@ using UnityEngine.Android;
 ///
 /// v2 input hardening (v1's single button was unreliable on Tyler's phone):
 /// every decorative graphic has raycastTarget = false so only the three
-/// buttons can receive touches, the buttons are large targets with
-/// color-tint pressed states plus a press-scale effect, and the static
-/// fill uses a cheap xorshift PRNG instead of per-pixel Random.Range so
-/// the main thread stays responsive and quick taps are not dropped.
+/// buttons can receive touches, the buttons are large targets, and the
+/// static fill uses a cheap xorshift PRNG instead of per-pixel
+/// Random.Range so the main thread stays responsive and quick taps are
+/// not dropped.
+///
+/// v3 touch feedback (v2's tint + 93% scale was imperceptible on Tyler's
+/// phone): button presses are driven by explicit pointer events — the
+/// button scales to 88% and a bright white flash washes over its face,
+/// fading over ~0.18s after release, plus a ~30ms haptic tick on Android.
+/// Independently, EVERY touch anywhere on screen spawns an expanding,
+/// fading ring at the exact touch point (TouchRipples), so a tap that
+/// misses the buttons is still visibly registered. The ripple layer is
+/// purely visual (raycastTarget = false everywhere) and can never block
+/// a touch. Everything else is v2 behavior, unchanged.
 /// Everything is built in code; no scene authoring, no external assets.
 /// </summary>
 public class TVPrototype : MonoBehaviour
@@ -178,6 +188,14 @@ public class TVPrototype : MonoBehaviour
         hrt.anchorMax = new Vector2(0.92f, 0.282f);
         hrt.offsetMin = Vector2.zero;
         hrt.offsetMax = Vector2.zero;
+
+        // Touch ripple layer: created LAST so it renders on top of
+        // everything. Purely visual — MakePanel sets raycastTarget = false
+        // and every ring does too — so it can never block a touch. It just
+        // shows Tyler exactly where each touch lands, buttons or not.
+        var rippleLayer = MakePanel(canvasGo.transform, "RippleLayer", new Color(0f, 0f, 0f, 0f));
+        Stretch(rippleLayer.rectTransform, 0f, 0f, 1f, 1f);
+        rippleLayer.gameObject.AddComponent<TouchRipples>().Init(rippleLayer.rectTransform);
     }
 
     private Button MakeButton(Transform parent, string name, string label, Color color,
@@ -206,12 +224,23 @@ public class TVPrototype : MonoBehaviour
         cb.fadeDuration = 0.05f;
         button.colors = cb;
         button.onClick.AddListener(onClick);
-        btnGo.AddComponent<PressScale>();
+        var feedback = btnGo.AddComponent<PressFeedback>();
 
         var btnText = MakeText(btnGo.transform, "ButtonLabel", label, 46, TextAnchor.MiddleCenter,
             Color.white);
         btnText.fontStyle = FontStyle.Bold;
         Stretch(btnText.rectTransform, 0f, 0f, 1f, 1f);
+
+        // White flash overlay covering the whole button face (label
+        // included). Alpha 0 at rest; PressFeedback drives it on presses.
+        // raycastTarget = false: purely visual, never a touch target.
+        var flashGo = new GameObject("PressFlash");
+        flashGo.transform.SetParent(btnGo.transform, false);
+        var flashImg = flashGo.AddComponent<Image>();
+        flashImg.color = new Color(1f, 1f, 1f, 0f);
+        flashImg.raycastTarget = false;
+        Stretch(flashImg.rectTransform, 0f, 0f, 1f, 1f);
+        feedback.SetFlash(flashImg);
         return button;
     }
 
@@ -735,30 +764,273 @@ public class TVPrototype : MonoBehaviour
 }
 
 /// <summary>
-/// Tactile feedback for the TV buttons: scales the button to 93% while a
-/// finger is on it, so a registered press is visible immediately.
+/// Unmistakable button press feedback, driven by explicit pointer events
+/// (NOT the Button ColorTint transition, which was imperceptible in v2):
+/// on pointer down the button scales to 88% and a bright white flash
+/// covers its face; on release the scale springs back to 100% and the
+/// flash fades out over ~0.18s. A ~30ms haptic tick fires on presses.
+/// The button's onClick behavior is untouched — this is visual only.
+/// Disabled buttons (STATIC/IMAGE while the TV is off) give no press
+/// feedback; the touch ripple still shows those taps registered.
 /// </summary>
-public class PressScale : MonoBehaviour, IPointerDownHandler, IPointerUpHandler, IPointerExitHandler
+public class PressFeedback : MonoBehaviour, IPointerDownHandler, IPointerUpHandler, IPointerExitHandler
 {
+    private const float PressedScale = 0.88f;
+    private const float FlashPeak = 0.85f;
+    private const float FlashFadeSeconds = 0.18f;
+
     private Vector3 baseScale = Vector3.one;
+    private Image flash;
+    private Button button;
+    private bool pressed;
+    private float flashAlpha;
+
+    public void SetFlash(Image flashImage)
+    {
+        flash = flashImage;
+    }
 
     private void Awake()
     {
         baseScale = transform.localScale;
+        button = GetComponent<Button>();
+    }
+
+    private bool Pressable
+    {
+        get { return button == null || button.interactable; }
     }
 
     public void OnPointerDown(PointerEventData eventData)
     {
-        transform.localScale = baseScale * 0.93f;
+        if (!Pressable) return;
+        pressed = true;
+        transform.localScale = baseScale * PressedScale;
+        flashAlpha = FlashPeak;
+        ApplyFlash();
+        ButtonHaptics.Tick();
     }
 
     public void OnPointerUp(PointerEventData eventData)
     {
-        transform.localScale = baseScale;
+        pressed = false;
     }
 
     public void OnPointerExit(PointerEventData eventData)
     {
-        transform.localScale = baseScale;
+        pressed = false;
+    }
+
+    private void Update()
+    {
+        if (!pressed && transform.localScale != baseScale)
+        {
+            // Fast exponential spring back to full size.
+            float k = 1f - Mathf.Exp(-22f * Time.deltaTime);
+            transform.localScale = Vector3.Lerp(transform.localScale, baseScale, k);
+            if ((transform.localScale - baseScale).sqrMagnitude < 0.000001f)
+                transform.localScale = baseScale;
+        }
+        if (!pressed && flashAlpha > 0f)
+        {
+            flashAlpha = Mathf.Max(0f, flashAlpha - FlashPeak * (Time.deltaTime / FlashFadeSeconds));
+            ApplyFlash();
+        }
+    }
+
+    private void ApplyFlash()
+    {
+        if (flash == null) return;
+        var c = flash.color;
+        c.a = flashAlpha;
+        flash.color = c;
+    }
+}
+
+/// <summary>
+/// Tiny haptic tick for button presses (Android only), via the system
+/// vibrator. Everything is wrapped so any failure — no vibrator, missing
+/// permission, API differences — is silently ignored. Feedback is a
+/// nicety, never a crash risk.
+/// </summary>
+public static class ButtonHaptics
+{
+    public static void Tick()
+    {
+#if UNITY_ANDROID && !UNITY_EDITOR
+        try
+        {
+            using (var unityPlayer = new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
+            using (var activity = unityPlayer.GetStatic<AndroidJavaObject>("currentActivity"))
+            using (var vibrator = activity.Call<AndroidJavaObject>("getSystemService", "vibrator"))
+            {
+                if (vibrator == null || !vibrator.Call<bool>("hasVibrator")) return;
+
+                int sdk = 0;
+                using (var version = new AndroidJavaClass("android.os.Build$VERSION"))
+                {
+                    sdk = version.GetStatic<int>("SDK_INT");
+                }
+
+                if (sdk >= 26)
+                {
+                    // VibrationEffect.createOneShot(30ms, DEFAULT_AMPLITUDE=-1)
+                    using (var effectClass = new AndroidJavaClass("android.os.VibrationEffect"))
+                    using (var effect = effectClass.CallStatic<AndroidJavaObject>("createOneShot", 30L, -1))
+                    {
+                        vibrator.Call("vibrate", effect);
+                    }
+                }
+                else
+                {
+                    vibrator.Call("vibrate", 30L);
+                }
+            }
+        }
+        catch (Exception)
+        {
+            // Silently ignored by design.
+        }
+#endif
+    }
+}
+
+/// <summary>
+/// Touch ripples: EVERY touch (and mouse click, for editor testing)
+/// spawns a bright ring at the exact touch point that expands from ~40px
+/// to ~140px and fades over ~0.35s, then despawns. Input is polled with
+/// the legacy Input API (this project has no Input System package), so
+/// ripples appear for touches that hit buttons AND touches that miss
+/// them — Tyler can always see where his taps land. Rings are pooled UI
+/// images on the topmost canvas layer with raycastTarget = false, so the
+/// ripple layer can never block a touch.
+/// </summary>
+public class TouchRipples : MonoBehaviour
+{
+    private class Ripple
+    {
+        public Image img;
+        public float age;
+        public bool active;
+    }
+
+    private const float Life = 0.35f;
+    private const float StartSize = 40f;
+    private const float EndSize = 140f;
+    private const float PeakAlpha = 0.9f;
+    private const int PoolSize = 16;
+
+    private readonly List<Ripple> pool = new List<Ripple>();
+    private RectTransform layerRt;
+
+    public void Init(RectTransform layer)
+    {
+        layerRt = layer;
+        var ringSprite = MakeRingSprite();
+        for (int i = 0; i < PoolSize; i++)
+        {
+            var go = new GameObject("Ripple");
+            go.transform.SetParent(layer, false);
+            var img = go.AddComponent<Image>();
+            img.sprite = ringSprite;
+            img.color = new Color(1f, 1f, 1f, 0f);
+            img.raycastTarget = false;   // purely visual; never a touch target
+            var rt = img.rectTransform;
+            rt.anchorMin = new Vector2(0.5f, 0.5f);
+            rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.sizeDelta = new Vector2(StartSize, StartSize);
+            go.SetActive(false);
+            pool.Add(new Ripple { img = img, age = 0f, active = false });
+        }
+    }
+
+    private void Update()
+    {
+        if (layerRt == null) return;
+
+        // Spawn: touches take precedence. On device, Unity also
+        // synthesizes mouse events from touches (simulateMouseWithTouches),
+        // so the mouse branch only runs when there are no real touches —
+        // that keeps editor clicks working without double-spawning.
+        if (Input.touchCount > 0)
+        {
+            for (int i = 0; i < Input.touchCount; i++)
+            {
+                var t = Input.GetTouch(i);
+                if (t.phase == TouchPhase.Began) Spawn(t.position);
+            }
+        }
+        else if (Input.GetMouseButtonDown(0))
+        {
+            Spawn(Input.mousePosition);
+        }
+
+        // Animate active rings: ease-out expansion + linear fade.
+        for (int i = 0; i < pool.Count; i++)
+        {
+            var r = pool[i];
+            if (!r.active) continue;
+            r.age += Time.deltaTime;
+            float k = r.age / Life;
+            if (k >= 1f)
+            {
+                r.active = false;
+                r.img.gameObject.SetActive(false);
+                continue;
+            }
+            float ease = 1f - (1f - k) * (1f - k);
+            float size = Mathf.Lerp(StartSize, EndSize, ease);
+            r.img.rectTransform.sizeDelta = new Vector2(size, size);
+            var c = r.img.color;
+            c.a = Mathf.Lerp(PeakAlpha, 0f, k);
+            r.img.color = c;
+        }
+    }
+
+    private void Spawn(Vector2 screenPos)
+    {
+        Vector2 local;
+        // ScreenSpaceOverlay canvas: no camera needed for the conversion.
+        if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(layerRt, screenPos, null, out local))
+            return;
+
+        Ripple r = null;
+        for (int i = 0; i < pool.Count; i++)
+        {
+            if (!pool[i].active) { r = pool[i]; break; }
+        }
+        if (r == null) r = pool[0];   // pool exhausted: recycle the first slot
+
+        r.active = true;
+        r.age = 0f;
+        r.img.gameObject.SetActive(true);
+        r.img.rectTransform.anchoredPosition = local;
+        r.img.rectTransform.sizeDelta = new Vector2(StartSize, StartSize);
+        var c = r.img.color;
+        c.a = PeakAlpha;
+        r.img.color = c;
+    }
+
+    private static Sprite MakeRingSprite()
+    {
+        const int s = 128;
+        var tex = new Texture2D(s, s, TextureFormat.RGBA32, false);
+        var px = new Color32[s * s];
+        float c = (s - 1) * 0.5f;
+        const float ringR = 56f;    // ring centerline radius
+        const float halfThick = 7f; // band half-thickness (soft-edged)
+        for (int y = 0; y < s; y++)
+            for (int x = 0; x < s; x++)
+            {
+                float dx = x - c, dy = y - c;
+                float d = Mathf.Sqrt(dx * dx + dy * dy);
+                float a = Mathf.Clamp01((halfThick - Mathf.Abs(d - ringR)) / 3f);
+                byte alpha = (byte)(a * 255f);
+                px[y * s + x] = new Color32(255, 255, 255, alpha);
+            }
+        tex.SetPixels32(px);
+        tex.Apply();
+        return Sprite.Create(tex, new Rect(0, 0, s, s), new Vector2(0.5f, 0.5f));
     }
 }

@@ -16,7 +16,7 @@ public static class BuildTVScript
         BuildTVScene.Build();
 
         PlayerSettings.productName = "TV Static";
-        PlayerSettings.bundleVersion = "2.0";
+        PlayerSettings.bundleVersion = "3.0";
         PlayerSettings.SetApplicationIdentifier(BuildTargetGroup.Android, "com.progranimation.tvstatic");
         PlayerSettings.defaultInterfaceOrientation = UIOrientation.Portrait;
         PlayerSettings.allowedAutorotateToPortrait = true;
